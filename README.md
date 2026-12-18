@@ -51,6 +51,24 @@ Every setting, with its default and an explanation, is in [`ansible/group_vars/a
 
 To preview the changes first, run `./setup.sh --check`. To run only some parts, use `./setup.sh --tags docker`. To skip some, use `./setup.sh --skip-tags tailscale`. If you'd rather run Ansible from your own computer over SSH, see [guide step 6](docs/guide.md#6-automated-setup).
 
+## Updating
+
+Your settings and app data are never in Git, so updating keeps them: `ansible/config.yml` and
+`ansible/inventory.yml`, and in `services/` the `telegram.env`, `monitoring.json`, each app's
+`.env` and data folders.
+
+```bash
+cd ~/homelab && git pull
+./setup.sh                      # apply any server changes; safe to run again (--check to preview)
+services/install.sh --update    # newer app images, restart, check each app comes back
+```
+
+`services/install.sh --update` also rewrites `services/monitoring.json`, so Dragonfly picks up any
+change at once. Diun tells you when new app images are out; `--update` is what installs them.
+If `git pull` refuses because you changed a tracked file, keep your edit with `git stash`, pull,
+then `git stash pop`. If `services/install.sh --list` mentions an app that has moved out (such as
+Gatus), remove it with `services/install.sh --remove NAME`; its data is kept.
+
 ## Checking the server
 
 ```bash
