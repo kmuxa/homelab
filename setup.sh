@@ -99,7 +99,9 @@ check_machine() {
   fi
   ok "user $(id -un) on $(hostname)"
 
-  if sudo -n true 2>/dev/null; then
+  # -k ignores a recent sudo in this terminal: Ubuntu keeps that per terminal,
+  # and Ansible runs sudo without one, so only a real NOPASSWD rule counts.
+  if sudo -k -n true 2>/dev/null; then
     ok "sudo works without a password"
   else
     command -v sudo >/dev/null || die "sudo is not installed"
