@@ -12,6 +12,7 @@ ansible/host_vars/
 
 # App secrets and data created on the server by services/install.sh
 services/telegram.env
+services/monitoring.json
 services/*/.env
 services/*/.env.*
 services/*/*/

@@ -1,36 +1,40 @@
 #!/usr/bin/env bash
 # Install, update or remove the home lab apps on this server.
-#   ./install.sh                     pick from a menu
+#   ./install.sh                     pick from a menu (arrows, Space, Enter)
 #   ./install.sh dozzle beszel       install the named apps
 #   ./install.sh --all | --list | --status
 #   ./install.sh --update [app...]   pull newer images and restart
 #   ./install.sh --telegram          set up or change Telegram alerts
 #   ./install.sh --remove app...     stop and remove containers (data is kept)
 # Add --no-serve to skip sharing the web pages over Tailscale.
+# Every change rewrites monitoring.json, the list of installed apps that
+# Dragonfly (the monitoring stack) reads to check each one.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVE=1
 TELEGRAM="$DIR/telegram.env"
+INVENTORY="$DIR/monitoring.json"
 DNS_NAME=""
 HOST=$(hostname)
 READY_TIMEOUT=${READY_TIMEOUT:-90}   # seconds to wait for an app to be up
 
-# name|default|port|RAM (rough)|description
+# name|default|port|RAM (rough)|description|health check URL on the homelab network
 APPS=(
-  "gatus|on|8882|~40 MB|Uptime checks and alerts for the apps below"
-  "adguard-home|on|3000|30-130 MB|Ad blocking DNS for your devices"
-  "imgproxy|on|8080|100+ MB|Resize and convert images, local or remote"
-  "beszel|on|8090|~50 MB|Server and container monitoring with history"
-  "dozzle|on|8888|~30 MB|Live container logs"
-  "diun|on|-|~30 MB|Notices new image versions (never updates)"
-  "backrest|off|9898|~100 MB|Scheduled encrypted backups"
+  "adguard-home|on|3000|30-130 MB|Ad blocking DNS for your devices|http://adguard-home:3000/"
+  "imgproxy|on|8080|100+ MB|Resize and convert images, local or remote|http://imgproxy:8080/health"
+  "beszel|on|8090|~50 MB|Server and container monitoring with history|http://beszel:8090/api/health"
+  "dozzle|on|8888|~30 MB|Live container logs|http://dozzle:8080/healthcheck"
+  "diun|on|-|~30 MB|Notices new image versions (never updates)|-"
+  "backrest|off|9898|~100 MB|Scheduled encrypted backups|http://backrest:9898/"
 )
+# Apps that used to be here. They can still be removed with --remove.
+LEGACY=(gatus)
 
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
-  C_OK=$'\e[32m' C_WARN=$'\e[33m' C_FAIL=$'\e[31m' C_BOLD=$'\e[1m' C_DIM=$'\e[2m' C_OFF=$'\e[0m'
+  C_OK=$'\e[32m' C_WARN=$'\e[33m' C_FAIL=$'\e[31m' C_BOLD=$'\e[1m' C_DIM=$'\e[2m' C_REV=$'\e[7m' C_OFF=$'\e[0m'
 else
-  C_OK="" C_WARN="" C_FAIL="" C_BOLD="" C_DIM="" C_OFF=""
+  C_OK="" C_WARN="" C_FAIL="" C_BOLD="" C_DIM="" C_REV="" C_OFF=""
 fi
 die() { printf '%sError:%s %s\n' "$C_FAIL" "$C_OFF" "$*" >&2; exit 1; }
 say() { printf '\n%s== %s ==%s\n' "$C_BOLD" "$*" "$C_OFF"; }
@@ -80,7 +84,7 @@ cpu_limit() { local n; n=$(nproc); echo $(($1 < n ? $1 : n)); }
 lan_ip() { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
 tailscale_ip() { tailscale ip -4 2>/dev/null | sed -n 1p; }
 tailscale_up() {
-  command -v tailscale >/dev/null && tailscale status --json 2>/dev/null | grep -q '"BackendState": *"Running"'
+  command -v tailscale >/dev/null && grep -q '"BackendState": *"Running"' <<<"$(tailscale status --json 2>/dev/null)"
 }
 
 preflight() {
@@ -100,7 +104,9 @@ publish() { # app
   local port; port=$(field "$1" 3)
   ((SERVE)) && [[ $port != - ]] || return 0
   step "sharing it on your Tailscale network (needs sudo)"
-  if sudo tailscale serve --bg --https="$port" "http://127.0.0.1:$port" >/dev/null; then
+  # Output is left visible on purpose: if HTTPS/Serve is not yet enabled for
+  # the tailnet, tailscale prints a link to enable it and waits until you do.
+  if sudo tailscale serve --bg --https="$port" "http://127.0.0.1:$port"; then
     ok "shared at https://$DNS_NAME:$port"
   else
     warn "couldn't share it over Tailscale; it still works at http://localhost:$port on the server"
@@ -110,16 +116,6 @@ publish() { # app
 prepare() { # app: create folders, settings and secrets before first start
   local app=$1 d="$DIR/$1"
   case $app in
-    gatus)
-      mkdir -p "$d/config" "$d/data"
-      if [[ -f $TELEGRAM ]]; then
-        put_env gatus TELEGRAM_BOT_TOKEN "$(telegram_value TOKEN)"
-        put_env gatus TELEGRAM_CHAT_ID "$(telegram_value CHAT_ID)"
-      else
-        set_env gatus TELEGRAM_BOT_TOKEN ""
-      fi
-      write_gatus_config
-      ;;
     adguard-home)
       mkdir -p "$d/work" "$d/conf"
       local ip=""
@@ -200,58 +196,43 @@ MSG
   ok "test message sent; check Telegram"
 }
 
-# Gatus settings: storage, optional Telegram, and a check per installed app.
-write_gatus_config() {
-  local file="$DIR/gatus/config/config.yaml" tmp spec app url checks=""
-  for spec in \
-    "imgproxy http://imgproxy:8080/health" \
-    "beszel http://beszel:8090/api/health" \
-    "dozzle http://dozzle:8080/healthcheck" \
-    "backrest http://backrest:9898/" \
-    "adguard-home http://adguard-home:3000/"; do
-    read -r app url <<<"$spec"
-    installed "$app" || continue
-    checks+="  - name: $app"$'\n'"    group: apps"$'\n'"    url: \"$url\""$'\n'"    interval: 2m"$'\n'
-    checks+="    conditions: [\"[STATUS] == 200\"]"$'\n'
-    [[ ! -f $TELEGRAM ]] || checks+="    alerts: [{ type: telegram }]"$'\n'
-  done
-  # Shows whether the server itself can reach the internet and look up names.
-  checks+="  - name: internet"$'\n'"    group: server"$'\n'"    url: \"1.1.1.1\""$'\n'"    interval: 5m"$'\n'
-  checks+="    dns: { query-name: example.com, query-type: A }"$'\n'
-  checks+="    conditions: [\"[DNS_RCODE] == NOERROR\"]"$'\n'
-  tmp=$(mktemp "$file.XXXXXX")
+# JSON string, quoted and escaped.
+json_str() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
+
+# monitoring.json: what Dragonfly checks. It lists every installed app with
+# its health check (reachable from containers on the "homelab" Docker
+# network) and its web page, plus an internet check for the server itself.
+# Rewritten after every install, update and remove, so a new app is watched
+# without any further step. It holds no secrets.
+write_inventory() {
+  local row name def port ram desc health url sep="" tmp
+  tmp=$(mktemp "$INVENTORY.XXXXXX")
   {
-    printf '# Written by install.sh; edits are overwritten. Add your own checks in custom.yaml.\n'
-    printf 'web:\n  port: 8080\n'
-    printf 'storage:\n  type: sqlite\n  path: /data/gatus.db\n'
-    printf 'ui:\n  title: %s status\n  header: %s\n' "$HOST" "$HOST"
-    if [[ -f $TELEGRAM ]]; then
-      cat <<'YAML'
-alerting:
-  telegram:
-    token: "${TELEGRAM_BOT_TOKEN}"
-    id: "${TELEGRAM_CHAT_ID}"
-    default-alert:
-      enabled: true
-      send-on-resolved: true
-      failure-threshold: 3
-      success-threshold: 2
-YAML
-    fi
-    printf 'endpoints:\n%s' "$checks"
+    printf '{\n  "schema": 1,\n  "host": %s,\n' "$(json_str "$HOST")"
+    printf '  "tailnetName": %s,\n' "$(json_str "$DNS_NAME")"
+    printf '  "network": "homelab",\n'
+    printf '  "generatedAt": %s,\n' "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
+    printf '  "services": ['
+    for row in "${APPS[@]}"; do
+      IFS='|' read -r name def port ram desc health <<<"$row"
+      installed "$name" || continue
+      url=""
+      if [[ $port != - ]]; then
+        if ((SERVE)); then url="https://$DNS_NAME:$port"; else url="http://localhost:$port"; fi
+      fi
+      [[ $health != - ]] || health=""
+      printf '%s\n    {"id": %s, "description": %s, "port": %s, "url": %s, "healthUrl": %s}' \
+        "$sep" "$(json_str "$name")" "$(json_str "$desc")" \
+        "$([[ $port == - ]] && echo null || echo "$port")" "$(json_str "$url")" "$(json_str "$health")"
+      sep=,
+    done
+    printf '\n  ],\n'
+    printf '  "checks": [\n'
+    printf '    {"id": "internet", "type": "dns", "server": "1.1.1.1", "queryName": "example.com", "queryType": "A"}\n'
+    printf '  ]\n}\n'
   } >"$tmp"
   chmod 644 "$tmp"
-  mv "$tmp" "$file"
-  [[ -f $DIR/gatus/config/custom.yaml ]] || cat >"$DIR/gatus/config/custom.yaml" <<'YAML'
-# Your own Gatus checks go here; install.sh never changes this file.
-# Gatus merges every .yaml file in this folder. Example:
-# endpoints:
-#   - name: my-website
-#     group: external
-#     url: https://example.com
-#     interval: 5m
-#     conditions: ["[STATUS] == 200"]
-YAML
+  mv "$tmp" "$INVENTORY"
 }
 
 # Wait until every container of the app is running, and healthy if it has a
@@ -349,7 +330,6 @@ MSG
         fi
         ;;
       imgproxy) printf '\nimgproxy: put local files in %s, then run %s/imgurl.sh photo.jpg 400\n' "$DIR/imgproxy/images" "$DIR" ;;
-      gatus) printf '\nGatus: add your own checks to %s; it reloads them by itself.\n' "$DIR/gatus/config/custom.yaml" ;;
       backrest) printf '\nBackrest: back up /userdata to another machine; a copy on this disk is not a backup.\n' ;;
     esac
   done
@@ -359,15 +339,16 @@ MSG
     printf '\nNo Telegram alerts yet (optional): ./install.sh --telegram\n'
   fi
   command -v homelab-status >/dev/null && printf '\nCheck everything any time with: homelab-status\n'
+  printf '\n%sDragonfly picks up the installed apps from %s%s\n' "$C_DIM" "$INVENTORY" "$C_OFF"
+  legacy_notice
   ((${#FAILED[@]} == 0))
 }
 
 install_apps() {
   (($#)) || { echo "Nothing selected."; return 0; }
-  local app want_gatus=0 want_alerts=0 i=0 total=$#
+  local app want_alerts=0 i=0 total=$#
   for app in "$@"; do
     case $app in
-      gatus) want_gatus=1; want_alerts=1 ;;
       diun | beszel | backrest) want_alerts=1 ;;
     esac
   done
@@ -377,27 +358,26 @@ install_apps() {
     ok "created the shared Docker network \"homelab\""
   fi
   for app in "$@"; do
-    [[ $app == gatus ]] && continue
     i=$((i + 1))
     install_app "$app" "$i" "$total"
   done
-  # Gatus goes last so it checks everything just installed.
-  if ((want_gatus)); then install_app gatus "$total" "$total"; else refresh_gatus; fi
+  write_inventory
   for app in "$@"; do
     [[ $app != beszel ]] || [[ " ${FAILED[*]} " == *" beszel "* ]] || beszel_agent
   done
   next_steps "$@"
 }
 
-# Rewrite Gatus's checks after apps are added or removed. Gatus notices the
-# change and reloads by itself.
-refresh_gatus() {
-  installed gatus || return 0
-  say "gatus (updating its checks)"
-  prepare gatus
-  compose gatus up -d
-  ok "checks updated"
+# Point out apps from older versions of this script that are still running.
+legacy_notice() {
+  local app
+  for app in "${LEGACY[@]}"; do
+    installed "$app" || continue
+    printf '\n%s%s is no longer part of the home lab (uptime checks moved to Dragonfly).%s\n' "$C_WARN" "$app" "$C_OFF"
+    printf 'Remove it with: ./install.sh --remove %s\n' "$app"
+  done
 }
+is_legacy() { [[ " ${LEGACY[*]} " == *" $1 "* ]]; }
 
 # Apply new Telegram settings to whatever is already installed.
 change_telegram() {
@@ -405,21 +385,42 @@ change_telegram() {
   telegram_setup
   [[ -f $TELEGRAM ]] || return 0
   if installed diun; then prepare diun; compose diun up -d; ok "diun updated"; fi
-  if installed gatus; then prepare gatus; compose gatus up -d --force-recreate; ok "gatus updated"; fi
   print_shoutrrr
 }
 
+# Beszel and Backrest keep their settings in their own databases, so their
+# Telegram alerts are a manual step. Print exactly where each value goes.
 print_shoutrrr() {
   [[ -f $TELEGRAM ]] || return 0
   installed beszel || installed backrest || return 0
-  printf '\nTo get alerts from Beszel (Settings, Notifications) or Backrest (a hook), paste:\n'
-  printf '  telegram://%s@telegram?chats=%s\n' "$(telegram_value TOKEN)" "$(telegram_value CHAT_ID)"
+  local token chat link
+  token=$(telegram_value TOKEN) chat=$(telegram_value CHAT_ID)
+  link="telegram://$token@telegram?chats=$chat"
+  printf '\n%sTelegram alerts, one manual step per app%s (Diun is already done)\n' "$C_BOLD" "$C_OFF"
+  if installed beszel; then
+    cat <<MSG
+  Beszel, $(url_of beszel)
+    1. Settings > Notifications > Add URL, paste the link below, Save, Test.
+    2. On the All Systems page, click the bell next to $HOST and pick alerts
+       (Status, CPU, Memory, Disk, ...).
+MSG
+  fi
+  if installed backrest; then
+    cat <<MSG
+  Backrest, $(url_of backrest)
+    Edit your plan (and repo) > Hooks > Add hook. Choose Telegram if listed
+    (bot token and chat ID below), else Shoutrrr (paste the link). Tick
+    "any error" and "snapshot error", then Save.
+MSG
+  fi
+  printf '  Bot token: %s\n  Chat ID:   %s\n  Link:      %s\n' "$token" "$chat" "$link"
+  printf '  %sThese contain your bot token; keep them private. They are saved in %s%s\n' "$C_DIM" "$TELEGRAM" "$C_OFF"
 }
 
 list_apps() {
   local row name def port ram desc mark
   for row in "${APPS[@]}"; do
-    IFS='|' read -r name def port ram desc <<<"$row"
+    IFS='|' read -r name def port ram desc _ <<<"$row"
     mark=""; installed "$name" && mark="${C_OK}(installed)${C_OFF}"
     printf '  %-13s default %-3s  %-10s  %s %s\n' "$name" "$def" "$ram" "$desc" "$mark"
   done
@@ -433,41 +434,85 @@ show_status() {
   fi
 }
 
+# One key press as a word: up, down, space, enter, all, none, quit or other.
+read_key() {
+  local k="" rest=""
+  IFS= read -rsn1 k || { echo quit; return; }
+  case $k in
+    $'\e')
+      IFS= read -rsn2 -t 0.05 rest || true
+      case $rest in
+        '[A' | OA) echo up ;;
+        '[B' | OB) echo down ;;
+        '') echo quit ;;
+        *) echo other ;;
+      esac
+      ;;
+    '') echo enter ;;
+    ' ') echo space ;;
+    k | K) echo up ;;
+    j | J) echo down ;;
+    a | A) echo all ;;
+    n | N) echo none ;;
+    q | Q) echo quit ;;
+    *) echo other ;;
+  esac
+}
+
+# Checklist: Up/Down (or k/j) to move, Space to tick, Enter to install.
 menu() {
-  [[ -t 0 ]] || die "no terminal for the menu: name the apps instead (see --help), or use ssh -t"
-  local i n row name def port ram desc choice mark
-  local -a on=()
+  [[ -t 0 && -t 1 ]] || die "no terminal for the menu: name the apps instead (see --help), or use ssh -t"
+  local i cur=0 key name def port ram desc row box mark count cols lines=0
+  local -a on=() inst=()
   for i in "${!APPS[@]}"; do
     IFS='|' read -r name def _ <<<"${APPS[$i]}"
-    on[i]=0
-    [[ $def == on ]] && on[i]=1
-    installed "$name" && on[i]=1
+    inst[i]=0; installed "$name" && inst[i]=1
+    on[i]=0; [[ $def == on || ${inst[$i]} == 1 ]] && on[i]=1
   done
-  while true; do
-    printf '\n'
+  cols=$(tput cols 2>/dev/null || echo 80)
+  ((cols > 20)) || cols=80
+  # Each line clears itself; the cursor goes back up to redraw in place.
+  line() { printf '\r\e[2K%s\n' "$1"; lines=$((lines + 1)); }
+  printf '\e[?25l'
+  trap 'printf "\e[?25h"' EXIT
+  printf '\n'
+  while :; do
+    ((lines == 0)) || printf '\e[%dA' "$lines"
+    lines=0
+    line "${C_BOLD}Choose the apps to install${C_OFF}"
+    line ""
+    count=0
     for i in "${!APPS[@]}"; do
-      IFS='|' read -r name def port ram desc <<<"${APPS[$i]}"
-      mark=""; installed "$name" && mark="(installed)"
-      printf ' %d [%s] %-13s %-10s  %s %s\n' $((i + 1)) "$([[ ${on[$i]} == 1 ]] && echo x || echo ' ')" "$name" "$ram" "$desc" "$mark"
+      IFS='|' read -r name def port ram desc _ <<<"${APPS[$i]}"
+      ((on[i])) && count=$((count + 1))
+      box="[ ]"; ((on[i])) && box="[${C_OK}x${C_OFF}]"
+      mark=""; ((inst[i])) && mark=" (installed)"
+      # Shorten the description, not the "(installed)" mark, to fit the width.
+      row=$(printf '%-13s %-10s ' "$name" "$ram")
+      desc=${desc:0:cols-9-${#row}-${#mark}}
+      row+="$desc$mark"
+      if ((i == cur)); then
+        line " ${C_BOLD}>${C_OFF} $box ${C_REV}${row}${C_OFF}"
+      else
+        line "   $box $row"
+      fi
     done
-    printf '\nNumbers toggle (e.g. "2 7"), a = all, n = none, Enter = install ticked, q = quit\n'
-    read -rp "> " choice || exit 0
-    case $choice in
-      "") break ;;
-      q) exit 0 ;;
-      a) for i in "${!APPS[@]}"; do on[i]=1; done ;;
-      n) for i in "${!APPS[@]}"; do on[i]=0; done ;;
-      *)
-        for n in $choice; do
-          if [[ $n =~ ^[1-9][0-9]?$ ]] && ((n <= ${#APPS[@]})); then
-            on[n - 1]=$((1 - on[n - 1]))
-          else
-            echo "Ignored: $n"
-          fi
-        done
-        ;;
+    line ""
+    line "  $count selected (unticked installed apps are kept)"
+    line "  ${C_DIM}Up/Down, Space: tick, a/n: all/none, Enter: go, q: quit${C_OFF}"
+    key=$(read_key)
+    case $key in
+      up) cur=$(((cur + ${#APPS[@]} - 1) % ${#APPS[@]})) ;;
+      down) cur=$(((cur + 1) % ${#APPS[@]})) ;;
+      space) on[cur]=$((1 - on[cur])) ;;
+      all) for i in "${!APPS[@]}"; do on[i]=1; done ;;
+      none) for i in "${!APPS[@]}"; do on[i]=0; done ;;
+      enter) break ;;
+      quit) printf '\e[?25h'; trap - EXIT; echo "Nothing installed."; exit 0 ;;
     esac
   done
+  printf '\e[?25h'
+  trap - EXIT
   local -a picked=()
   for i in "${!APPS[@]}"; do
     [[ ${on[$i]} == 1 ]] && picked+=("${APPS[$i]%%|*}")
@@ -486,6 +531,7 @@ update_apps() {
     compose "$app" up -d --remove-orphans
     if wait_ready "$app"; then ok "up to date and running"; else FAILED+=("$app"); fi
   done
+  write_inventory
   step "removing old images"
   docker image prune -f >/dev/null
   ((${#FAILED[@]} == 0)) || die "these didn't come back up: ${FAILED[*]}"
@@ -500,12 +546,18 @@ remove_apps() {
       local answer; read -rp "Remove $app? Its data stays in $DIR/$app [y/N] " answer
       [[ $answer == [yY] ]] || { step "kept"; continue; }
     fi
-    compose "$app" down
-    port=$(field "$app" 3)
+    if is_legacy "$app"; then
+      # Its compose.yaml may be gone, so stop it by project name.
+      docker compose -p "$app" down
+      [[ $app == gatus ]] && port=8882
+    else
+      compose "$app" down
+      port=$(field "$app" 3)
+    fi
     if ((SERVE)) && [[ $port != - ]]; then sudo tailscale serve --https="$port" off >/dev/null 2>&1 || true; fi
     ok "removed (data kept in $DIR/$app)"
   done
-  [[ " $* " == *" gatus "* ]] || refresh_gatus
+  write_inventory
 }
 
 main() {
@@ -520,12 +572,14 @@ main() {
       --update) action=update ;;
       --remove) action=remove ;;
       --telegram) action=telegram ;;
-      -h | --help) sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      -h | --help) sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
       -*) die "unknown option $a (see --help)" ;;
       *) args+=("$a") ;;
     esac
   done
-  for a in ${args[@]+"${args[@]}"}; do known "$a" || die "unknown app '$a' (see --list)"; done
+  for a in ${args[@]+"${args[@]}"}; do
+    known "$a" || { [[ $action == remove ]] && is_legacy "$a"; } || die "unknown app '$a' (see --list)"
+  done
   for a in "${APPS[@]}"; do all+=("${a%%|*}"); done
 
   preflight
@@ -537,7 +591,7 @@ main() {
     fi
   fi
   case $action in
-    list) list_apps ;;
+    list) list_apps; legacy_notice ;;
     status) show_status ;;
     all) install_apps "${all[@]}" ;;
     telegram) change_telegram ;;

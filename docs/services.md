@@ -4,7 +4,6 @@
 
 | App | Ticked by default | What it does | Port | RAM (rough) |
 |---|---|---|---|---|
-| [gatus](https://gatus.io) | yes | Uptime checks for the other apps, with optional alerts | 8882 | ~40 MB |
 | [adguard-home](https://adguard.com/adguard-home.html) | yes | Ad-blocking DNS for your devices | 3000, DNS 53 | 30-130 MB |
 | [imgproxy](https://imgproxy.net) | yes | Resizes and converts images, local or remote | 8080 | 100+ MB |
 | [beszel](https://beszel.dev) | yes | Server and container monitoring with history and alerts | 8090 | ~50 MB |
@@ -19,7 +18,7 @@
 ~/homelab/services/install.sh
 ```
 
-A menu lets you tick apps on and off. The installer then works through them one by one, showing each step: preparing settings, pulling and starting, waiting until the app is running (and healthy, if it has a health check), and sharing it. If an app doesn't come up, it shows the container's last log lines, carries on with the others, and lists the result for each app at the end.
+A checklist lets you pick apps: move with the **Up/Down** arrow keys (or `k`/`j`), tick or untick with **Space**, `a` ticks all, `n` none, **Enter** installs the ticked apps and `q` quits. Apps already installed start ticked. The installer then works through them one by one, showing each step: preparing settings, pulling and starting, waiting until the app is running (and healthy, if it has a health check), and sharing it. If an app doesn't come up, it shows the container's last log lines, carries on with the others, and lists the result for each app at the end.
 
 - **Web pages** listen on the server only (`127.0.0.1`). If Tailscale is logged in, each page is also shared with your Tailscale devices at `https://SERVER-NAME.YOUR-TAILNET.ts.net:PORT`. Sharing needs `sudo`, so you'll be asked for your password. The first time, Tailscale may ask you to turn on HTTPS for your tailnet; the server's name then appears in public certificate logs.
 - **Without Tailscale,** open a page from your computer with `ssh -L 8888:localhost:8888 homelab`, then <http://localhost:8888>.
@@ -40,11 +39,32 @@ Run these in `~/homelab/services` on the server:
 | `./install.sh --telegram` | sets up or changes Telegram alerts |
 | `./install.sh --no-serve …` | skips sharing over Tailscale |
 
+## Uptime checks: Dragonfly
+
+Uptime checks and their alerts live in Dragonfly ([`kmuxa/dragonfly-public`](https://github.com/kmuxa/dragonfly-public)), the separate monitoring and observability stack, not in this repository. The home lab tells Dragonfly what to watch: every install, update and remove rewrites `services/monitoring.json`, so a newly installed app is picked up without any further step. It lists each installed app with its health check address on the `homelab` Docker network and its web page, plus a check of the server's own internet connection (a DNS lookup through 1.1.1.1). It holds no secrets.
+
+```json
+{
+  "schema": 1,
+  "host": "homelab",
+  "tailnetName": "homelab.example.ts.net",
+  "network": "homelab",
+  "generatedAt": "2026-12-18T19:00:36Z",
+  "services": [
+    {"id": "beszel", "description": "Server and container monitoring with history", "port": 8090,
+     "url": "https://homelab.example.ts.net:8090", "healthUrl": "http://beszel:8090/api/health"}
+  ],
+  "checks": [
+    {"id": "internet", "type": "dns", "server": "1.1.1.1", "queryName": "example.com", "queryType": "A"}
+  ]
+}
+```
+
+`healthUrl` is empty for an app without a web page (Diun), and `url` is `http://localhost:PORT` when Tailscale isn't in use. A check that uses `healthUrl` must run in a container on the `homelab` network.
+
+Older versions installed Gatus here. If it is still running, `./install.sh --list` says so; remove it with `./install.sh --remove gatus` (its data stays in `services/gatus`).
+
 ## App notes
-
-### Gatus
-
-Gatus checks each installed app every 2 minutes, plus the server's own internet connection (a DNS lookup through 1.1.1.1). `install.sh` writes `gatus/config/config.yaml` and rewrites it whenever you add or remove an app, so don't edit it. Put your own checks in `gatus/config/custom.yaml` instead: Gatus merges every file in that folder and reloads them by itself. See the [Gatus documentation](https://github.com/TwiN/gatus#configuration) for what a check can do.
 
 ### AdGuard Home
 
@@ -78,7 +98,10 @@ It sees the whole `services` folder as `/userdata`. Back it up to *another* mach
 
 ## Telegram alerts (optional)
 
-The installer offers to connect a Telegram bot the first time you install an app that can send alerts. Create one by messaging [@BotFather](https://t.me/BotFather) with `/newbot`, then paste the token. The installer finds your chat ID by itself, sends a test message, and keeps both in `services/telegram.env` (mode 600). Gatus and Diun are configured automatically. For Beszel (*Settings → Notifications*) and Backrest (a hook), paste the `telegram://…` URL the installer prints.
+The installer offers to connect a Telegram bot the first time you install an app that can send alerts. Create one by messaging [@BotFather](https://t.me/BotFather) with `/newbot`, then paste the token. The installer finds your chat ID by itself, sends a test message, and keeps both in `services/telegram.env` (mode 600). Diun is configured automatically. Uptime alerts come from Dragonfly, which can use the same bot. Beszel and Backrest keep their settings in their own databases, so they need one manual step each. The installer prints the steps with your bot token, chat ID and a `telegram://…` link:
+
+- **Beszel:** *Settings → Notifications → Add URL*, paste the link, then click the bell next to your system to pick which alerts you want. Beszel only accepts links in this format; it is how Beszel sends to Telegram.
+- **Backrest:** add a hook to your plan or repository and tick the error conditions. If your version lists a **Telegram** hook type, use it with the token and chat ID. Otherwise choose **Shoutrrr** and paste the link.
 
 Nothing on the server can tell you that the server itself, or your internet connection, is down. For that, use a check from outside, such as a "dead man's switch" service that alerts you when the server stops sending it regular pings.
 
@@ -106,4 +129,4 @@ Create `services/APP/compose.yaml` following the pattern of the others:
 - join the external `homelab` network;
 - set `mem_limit`, `cpus` and `security_opt: ["no-new-privileges:true"]`.
 
-`homelab-status` reports on it automatically. Start it with `docker compose up -d` in its folder. To give it a menu entry, add a line to the `APPS` list in `install.sh`.
+`homelab-status` reports on it automatically. Start it with `docker compose up -d` in its folder. To give it a menu entry, and have Dragonfly check it, add a line to the `APPS` list in `install.sh`, ending with its health check address on the `homelab` network (or `-` if it has none).

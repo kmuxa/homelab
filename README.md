@@ -23,7 +23,7 @@ Either way, `homelab-status` checks the server at any time and tells you what's 
 | Docker | from Docker's repository, small rotated logs, live restore, ports private by default | `docker_*` |
 | Tuning | compressed swap (zram), capped logs, unneeded services off | `zram_*`, `journald_max_use`, … |
 | Status | the `homelab-status` command | — |
-| Apps | optional apps installed from a menu: uptime checks, ad-blocking DNS, monitoring, logs, backups… | [docs/services.md](docs/services.md) |
+| Apps | optional apps installed from a menu: ad-blocking DNS, monitoring, logs, backups… | [docs/services.md](docs/services.md) |
 
 Every setting, with its default and an explanation, is in [`ansible/group_vars/all.yml`](ansible/group_vars/all.yml).
 
