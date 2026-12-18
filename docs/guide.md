@@ -146,6 +146,10 @@ If you see **"REMOTE HOST IDENTIFICATION HAS CHANGED"**, another device or an ea
 
 Run this to have everything from step 7 onwards done for you. Otherwise, skip to step 7.
 
+You can run it **on the server** (A, simplest) or **from your computer** over SSH (B).
+
+### A. Run it on the server
+
 Get this repository onto the server:
 
 **▶ SERVER** · one line at a time
@@ -162,6 +166,8 @@ cd ~/homelab
 cp ansible/config.example.yml ansible/config.yml
 nano ansible/config.yml                      # save: Ctrl+O, Enter; quit: Ctrl+X
 ```
+> **Your server's name is kept.** Setup never renames the server unless you set `homelab_hostname`. `homelab` in this guide is just an example name, and the `Host` name in your SSH config is only a nickname on your computer, so use whatever you like.
+
 The settings you're most likely to want:
 
 | Setting | What it does |
@@ -170,6 +176,13 @@ The settings you're most likely to want:
 | `wifi_ssid`, `wifi_password` | connect to Wi-Fi, if the installer didn't |
 | `tailscale_enabled: false` | skip Tailscale |
 | `ssh_authorized_keys` | add public keys (password login stays on until at least one key exists) |
+
+**Adding your key to `config.yml`.** Step 5 already put your key on the server, so this is optional, but listing it here makes the playbook keep it. `ssh_authorized_keys` takes the key's text, not a file name: print it on your computer with `cat ~/.ssh/id_ed25519.pub` and paste the whole `ssh-ed25519 …` line into `ansible/config.yml`, with the leading `- ` and no `#`:
+
+```yaml
+ssh_authorized_keys:
+  - ssh-ed25519 AAAAC3Nza... you@laptop
+```
 
 Then run it:
 
@@ -187,7 +200,45 @@ It works in four phases and tells you which one it's in. It checks the machine, 
 | Skip some parts | `./setup.sh --skip-tags tailscale` |
 | Change a setting for one run | `./setup.sh -e homelab_timezone=UTC` |
 
-**From another computer instead:** if you use Ansible on your computer, you can run the same playbook over SSH: copy `ansible/inventory.example.yml` to `ansible/inventory.yml`, fill it in, then `cd ansible && ansible-galaxy collection install -r requirements.yml && ansible-playbook site.yml -K` (add `-e @config.yml` for your settings).
+### B. Run it from your computer instead
+
+You need Ansible on your computer (macOS: `brew install ansible`; Linux: `sudo apt install ansible` or `pipx install ansible`; Windows: use WSL) and SSH key login to the server from step 5.
+
+**1. Know the server's IP address.** It's the `SERVER_IP` you found at the end of [step 4](#4-install-ubuntu-server) (run `ip -br a` on the server to see it again), and you should be able to log in with `ssh USER@SERVER_IP`.
+
+**2. Get this repository onto your computer and create the inventory:**
+
+**▶ YOUR COMPUTER** · one line at a time
+```bash
+git clone https://github.com/kmuxa/homelab.git ~/homelab
+cd ~/homelab/ansible
+cp inventory.example.yml inventory.yml
+cp config.example.yml config.yml        # optional: your settings
+nano inventory.yml
+```
+
+**📄 File contents** · `ansible/inventory.yml` · ✏️ **Change first:** `ansible_host`, `ansible_user`
+```yaml
+homelab:
+  hosts:
+    server:
+      ansible_host: 192.168.1.50      # the IP address from step 1
+      ansible_user: USER              # the username you log in with; it must be able to use sudo
+      # ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+```
+
+In this mode, `config.yml` is on your computer, so `ssh_authorized_keys` is easy: run `cat ~/.ssh/id_ed25519.pub` and paste the line in as shown in A.
+
+**3. Run it:**
+
+**▶ YOUR COMPUTER** · from `~/homelab/ansible`
+```bash
+ansible-galaxy collection install -r requirements.yml
+ansible-playbook site.yml -K -e @config.yml
+```
+`-K` asks for the server user's sudo password. Add `--check` first to preview. If you didn't create a `config.yml`, leave out `-e @config.yml`.
+
+Also worth doing now: [reserve the server's address in your router](#keep-the-same-address), so your SSH config keeps working.
 
 When it's finished, go to [step 12](#on-your-computer) to set up your computer for Tailscale (if you use it), then [step 16](#16-check-your-setup).
 
@@ -358,7 +409,7 @@ iw dev | grep Interface | awk '{print $2}' | xargs -I{} iw dev {} get power_save
 
 ### Keep the same address
 
-So the address doesn't change, reserve it in your router. Most routers call this a *DHCP reservation*, *static lease* or *address reservation*, under the LAN or DHCP settings. You'll need the server's MAC address (`ip -br link`, the `xx:xx:xx:xx:xx:xx` on the interface's line). With both Ethernet and Wi-Fi, each has its own MAC address and gets its own reservation. If you use Tailscale (step 12), its name works whatever the local address is, so this matters less.
+So the address doesn't change, reserve it in your router. Most routers call this a *DHCP reservation*, *static lease* or *address reservation*, under the LAN or DHCP settings. You'll need the server's MAC address: run `ip -br link` and read the `xx:xx:xx:xx:xx:xx` on the interface's line. The name tells you which is which: `en…` (such as `eno1`) is Ethernet and `wl…` (such as `wlp0s20f3`) is Wi-Fi. Ignore `lo`, `docker0`, `tailscale0` and the like, which are virtual. With both Ethernet and Wi-Fi, each has its own MAC address and gets its own reservation. If you use Tailscale (step 12), its name works whatever the local address is, so this matters less.
 
 ## 9. Power
 
