@@ -63,6 +63,15 @@ cd ~/homelab && git pull
 services/install.sh --update    # newer app images, restart, check each app comes back
 ```
 
+`~/homelab` on the server is always a Git checkout, even if you ran the setup from your computer:
+the playbook clones the repository there, and on later runs fast-forwards it (it never overwrites
+edits you made on the server). If you set it up from your computer with an older version, which
+copied only `services/`, run the playbook from your computer once more and it turns that folder
+into a checkout, keeping your app data:
+`ansible-playbook site.yml -K -e @config.yml --tags services`. From your computer the playbook
+checks out GitHub's version (`homelab_repo`, `homelab_repo_version`), not your local copy, so push
+any changes first.
+
 `services/install.sh --update` also rewrites `services/monitoring.json`, so Dragonfly picks up any
 change at once. Diun tells you when new app images are out; `--update` is what installs them.
 If `git pull` refuses because you changed a tracked file, keep your edit with `git stash`, pull,

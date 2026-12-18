@@ -238,6 +238,8 @@ ansible-playbook site.yml -K -e @config.yml
 ```
 `-K` asks for the server user's sudo password. Add `--check` first to preview. If you didn't create a `config.yml`, leave out `-e @config.yml`.
 
+The playbook also clones this repository to `~/homelab` on the server, so the apps and updates work there the same way as in A. It checks out the version on GitHub (set `homelab_repo` to use your fork), not the copy on your computer.
+
 Also worth doing now: [reserve the server's address in your router](#keep-the-same-address), so your SSH config keeps working.
 
 When it's finished, go to [step 12](#on-your-computer) to set up your computer for Tailscale (if you use it), then [step 16](#16-check-your-setup).
@@ -652,7 +654,7 @@ sudo homelab-status -q                    # says if a reboot is needed
 ~/homelab/services/install.sh --update    # newer versions of your apps
 ```
 
-To update the setup itself: `cd ~/homelab && git pull && ./setup.sh`.
+To update the setup itself: `cd ~/homelab && git pull && ./setup.sh`. `~/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
 
 ### Shutting down and restarting
 

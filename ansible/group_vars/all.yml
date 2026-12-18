@@ -8,7 +8,7 @@ homelab_user: ""            # user to set up; empty = the user Ansible logs in a
 homelab_hostname: ""        # empty = keep the current hostname
 homelab_timezone: ""        # e.g. Europe/Berlin; empty = keep the current one
 homelab_locales: [en_US.UTF-8]   # generated so SSH sessions from other computers don't warn
-homelab_dir: ""             # where services/ lives on the server; empty = ~/homelab
+homelab_dir: ""             # where the repository is checked out on the server; empty = ~/homelab
 homelab_skip_os_check: false    # true = try other Ubuntu versions (unsupported)
 homelab_show_status: true       # run homelab-status at the end and show its report
 
@@ -67,4 +67,6 @@ disable_services: [multipathd.service, multipathd.socket, ModemManager.service]
 disable_cloud_init: true    # only on machines installed from an ISO, never on cloud VMs
 
 # ── Services (role: services) ─────────────────────────────────────────────
-install_services: true      # copy services/ to homelab_dir (skipped when already there)
+install_services: true      # make homelab_dir a Git checkout of this repository (skipped when setup.sh runs from it)
+homelab_repo: https://github.com/kmuxa/homelab.git   # what to check out; point it at your fork if you have one
+homelab_repo_version: main  # branch to check out and fast-forward on every run
