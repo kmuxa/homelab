@@ -1,0 +1,26 @@
+services:
+  backrest:
+    image: garethgeorge/backrest:v1
+    hostname: ${BACKREST_HOST:-homelab}   # names the snapshots; set by install.sh
+    restart: unless-stopped
+    ports: ["127.0.0.1:9898:9898"]
+    environment:
+      BACKREST_DATA: /data
+      BACKREST_CONFIG: /config/config.json
+      XDG_CACHE_HOME: /cache
+      TMPDIR: /tmp
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data:/data
+      - ./config:/config
+      - ./cache:/cache
+      - ./tmp:/tmp
+      - ..:/userdata:ro          # the whole services folder
+    networks: [homelab]
+    mem_limit: 512m
+    cpus: ${CPU_LIMIT:-1}          # install.sh: up to 2, never more than the machine has
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  homelab:
+    external: true

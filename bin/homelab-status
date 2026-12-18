@@ -1,0 +1,775 @@
+#!/usr/bin/env bash
+# homelab-status: show the state of this home lab server.
+#
+# Usage: homelab-status [options]
+#   -s, --section NAME   only check NAME (repeatable): system, resources, network,
+#                        power, security, remote, docker, services
+#   -q, --quiet          only show warnings and problems
+#       --json           print the results as JSON
+#       --no-color       plain text
+#       --sudo           ask for your password first, so every check can run
+#   -h, --help           show this help
+#
+# Exit status: 0 = all good, 1 = warnings, 2 = problems.
+# Safe to run at any time: it only reads, and changes nothing.
+set -uo pipefail
+export LC_ALL=C
+
+SECTIONS=(system resources network power security remote docker services)
+declare -A TITLES=(
+  [system]="System" [resources]="Resources" [network]="Network" [power]="Power"
+  [security]="Security" [remote]="Remote access" [docker]="Docker" [services]="Apps"
+)
+
+# ── Options ──────────────────────────────────────────────────────────────────
+QUIET=0 JSON=0 COLOR=1 ASK_SUDO=0
+WANTED=()
+usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+while (($#)); do
+  case $1 in
+    -s | --section)
+      [[ ${2:-} ]] || { echo "homelab-status: $1 needs a section name" >&2; exit 64; }
+      [[ " ${SECTIONS[*]} " == *" $2 "* ]] || { echo "homelab-status: unknown section '$2' (one of: ${SECTIONS[*]})" >&2; exit 64; }
+      WANTED+=("$2"); shift ;;
+    -q | --quiet) QUIET=1 ;;
+    --json) JSON=1 ;;
+    --no-color) COLOR=0 ;;
+    --sudo) ASK_SUDO=1 ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "homelab-status: unknown option '$1' (see --help)" >&2; exit 64 ;;
+  esac
+  shift
+done
+((${#WANTED[@]})) || WANTED=("${SECTIONS[@]}")
+[[ -t 1 && -z ${NO_COLOR:-} ]] || COLOR=0
+((JSON)) && COLOR=0
+
+if ((COLOR)); then
+  C_OK=$'\e[32m' C_WARN=$'\e[33m' C_FAIL=$'\e[31m' C_DIM=$'\e[2m' C_BOLD=$'\e[1m' C_OFF=$'\e[0m'
+else
+  C_OK="" C_WARN="" C_FAIL="" C_DIM="" C_BOLD="" C_OFF=""
+fi
+
+# ── Context ──────────────────────────────────────────────────────────────────
+HOMELAB_USER="" HOMELAB_DIR=""
+if [[ -r /etc/homelab/homelab.conf ]]; then
+  HOMELAB_USER=$(sed -n "s/^HOMELAB_USER='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/homelab/homelab.conf)
+  HOMELAB_DIR=$(sed -n "s/^HOMELAB_DIR='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/homelab/homelab.conf)
+fi
+TARGET_USER=${HOMELAB_USER:-${SUDO_USER:-$(id -un)}}
+TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
+if [[ -z $HOMELAB_DIR ]]; then
+  here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+  if [[ -d $here/services ]]; then HOMELAB_DIR=$here; else HOMELAB_DIR=$TARGET_HOME/homelab; fi
+fi
+
+if ((ASK_SUDO)) && ((EUID != 0)) && [[ -t 0 ]]; then sudo -v || true; fi
+if ((EUID == 0)); then
+  HAVE_ROOT=1; AS_ROOT=()
+elif sudo -n true 2>/dev/null; then
+  HAVE_ROOT=1; AS_ROOT=(sudo -n)
+else
+  HAVE_ROOT=0; AS_ROOT=()
+fi
+as_root() { ((HAVE_ROOT)) || return 126; "${AS_ROOT[@]}" "$@"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# ── Reporting ────────────────────────────────────────────────────────────────
+N_OK=0 N_WARN=0 N_FAIL=0
+SECTION="" HEADER_PENDING=""
+JSON_ITEMS=()
+
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}; s=${s//\"/\\\"}; s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}; s=${s//$'\r'/}
+  printf '"%s"' "$s"
+}
+
+# report STATUS LABEL DETAIL [HINT]
+#   STATUS: ok | warn | fail | info | skip
+report() {
+  local status=$1 label=$2 detail=$3 hint=${4:-} mark color
+  case $status in
+    ok) ((N_OK++)); mark="✓"; color=$C_OK ;;
+    warn) ((N_WARN++)); mark="!"; color=$C_WARN ;;
+    fail) ((N_FAIL++)); mark="✗"; color=$C_FAIL ;;
+    info) mark="·"; color=$C_DIM ;;
+    skip) mark="-"; color=$C_DIM ;;
+  esac
+  if ((JSON)); then
+    JSON_ITEMS+=("{\"section\":$(json_str "$SECTION"),\"status\":\"$status\",\"check\":$(json_str "$label"),\"detail\":$(json_str "$detail"),\"hint\":$(json_str "$hint")}")
+    return
+  fi
+  if ((QUIET)) && [[ $status != warn && $status != fail ]]; then return; fi
+  if [[ -n $HEADER_PENDING ]]; then
+    printf '\n%s%s%s\n' "$C_BOLD" "$HEADER_PENDING" "$C_OFF"
+    HEADER_PENDING=""
+  fi
+  printf '  %s%s%s %-22s %s\n' "$color" "$mark" "$C_OFF" "$label" "$detail"
+  [[ -z $hint ]] || printf '    %s→ %s%s\n' "$C_DIM" "$hint" "$C_OFF"
+}
+
+section() { SECTION=$1; HEADER_PENDING=${TITLES[$1]}; }
+
+needs_root() { report skip "$1" "needs sudo" "run: sudo homelab-status"; }
+
+human_bytes() { # bytes
+  awk -v b="$1" 'BEGIN { split("B KB MB GB TB", u); i = 1; while (b >= 1024 && i < 5) { b /= 1024; i++ }
+    printf (i == 1 ? "%d %s" : "%.1f %s"), b, u[i] }'
+}
+
+# ── System ───────────────────────────────────────────────────────────────────
+check_system() {
+  local pretty id ver
+  # shellcheck disable=SC1091
+  pretty=$(. /etc/os-release && echo "$PRETTY_NAME"); id=$(. /etc/os-release && echo "$ID")
+  ver=$(. /etc/os-release && echo "${VERSION_ID:-}")
+  if [[ $id == ubuntu && ($ver == 24.04 || $ver == 26.04) ]]; then
+    report ok "Operating system" "$pretty"
+  elif [[ $id == ubuntu ]]; then
+    report warn "Operating system" "$pretty (not a tested release)" "supported: Ubuntu 24.04 and 26.04 LTS"
+  else
+    report fail "Operating system" "$pretty" "this setup is for Ubuntu Server 24.04 or 26.04 LTS"
+  fi
+  report info "Hostname" "$(hostname)"
+  report info "Kernel" "$(uname -r)"
+  report info "Up" "$(uptime -p | sed 's/^up //'), since $(uptime -s)"
+
+  if [[ -r /etc/homelab/last-run ]]; then
+    local last version
+    last=$(sed -n "s/^LAST_RUN='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/homelab/last-run)
+    version=$(sed -n "s/^VERSION='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/homelab/last-run)
+    report info "Last setup run" "$last (version $version)"
+  else
+    report info "Last setup run" "not recorded (fine if you set it up by hand)"
+  fi
+
+  if [[ -f /var/run/reboot-required ]]; then
+    local pkgs=""
+    [[ -r /var/run/reboot-required.pkgs ]] && pkgs=" for $(sort -u /var/run/reboot-required.pkgs | paste -sd, | sed 's/,/, /g')"
+    report warn "Reboot" "needed$pkgs" "sudo reboot"
+  else
+    report ok "Reboot" "not needed"
+  fi
+
+  local sim total security newest age_days
+  sim=$(apt-get -s -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | grep '^Inst ')
+  total=$(grep -c . <<<"$sim")
+  security=$(grep -c -- '-security' <<<"$sim")
+  newest=$(stat -c %Y /var/lib/apt/lists/*_InRelease 2>/dev/null | sort -n | tail -1)
+  age_days=$(( ($(date +%s) - ${newest:-0}) / 86400 ))
+  if ((security > 0)); then
+    report warn "Updates" "$security security and $total total waiting" "sudo apt update && sudo apt full-upgrade"
+  elif ((total > 0)); then
+    report info "Updates" "$total waiting, none for security" "sudo apt update && sudo apt full-upgrade"
+  else
+    report ok "Updates" "none waiting"
+  fi
+  if ((age_days > 3)); then
+    report warn "Package lists" "last refreshed $age_days days ago" "sudo apt update"
+  fi
+
+  local periodic
+  periodic=$(apt-config dump APT::Periodic::Unattended-Upgrade 2>/dev/null | sed -n 's/.*"\(.*\)";/\1/p' | tail -1)
+  if [[ $periodic == 1 ]] && systemctl is-enabled -q unattended-upgrades 2>/dev/null; then
+    report ok "Automatic updates" "on (security updates install daily)"
+  else
+    report warn "Automatic updates" "off" "sudo dpkg-reconfigure -plow unattended-upgrades"
+  fi
+
+  local tz synced
+  tz=$(timedatectl show -p Timezone --value 2>/dev/null)
+  synced=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)
+  if [[ $synced == yes ]]; then
+    report ok "Clock" "synchronised, time zone ${tz:-unknown}"
+  else
+    report warn "Clock" "not synchronised, time zone ${tz:-unknown}" "timedatectl timesync-status"
+  fi
+
+  local failed
+  failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | paste -sd' ')
+  if [[ -n $failed ]]; then
+    report fail "System services" "failed: $failed" "systemctl status NAME   and   journalctl -b -u NAME"
+  else
+    report ok "System services" "none failed"
+  fi
+}
+
+# ── Resources ────────────────────────────────────────────────────────────────
+check_resources() {
+  local model threads l1 l5 l15
+  model=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)
+  [[ -n $model ]] || model=$(lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -1)
+  [[ -n $model && $model != - ]] || model="$(lscpu 2>/dev/null | sed -n 's/^Vendor ID:[[:space:]]*//p' | head -1) $(uname -m)"
+  threads=$(nproc)
+  report info "Processor" "${model:-unknown}, $threads threads"
+  read -r l1 l5 l15 _ </proc/loadavg
+  if awk -v l="$l1" -v n="$threads" 'BEGIN { exit !(l > 2 * n) }'; then
+    report warn "Load" "$l1 $l5 $l15 (very busy for $threads threads)" "see what is busy with: htop"
+  else
+    report ok "Load" "$l1 $l5 $l15 (1, 5, 15 min)"
+  fi
+
+  local total avail pct
+  total=$(awk '/^MemTotal:/ {print $2 * 1024}' /proc/meminfo)
+  avail=$(awk '/^MemAvailable:/ {print $2 * 1024}' /proc/meminfo)
+  pct=$((avail * 100 / total))
+  if ((pct < 5)); then
+    report fail "Memory" "$(human_bytes "$avail") of $(human_bytes "$total") free ($pct%)" "docker stats --no-stream   shows which container uses most"
+  elif ((pct < 15)); then
+    report warn "Memory" "$(human_bytes "$avail") of $(human_bytes "$total") free ($pct%)" "docker stats --no-stream   shows which container uses most"
+  else
+    report ok "Memory" "$(human_bytes "$avail") of $(human_bytes "$total") free ($pct%)"
+  fi
+
+  local swaps zram other
+  swaps=$(swapon --show=NAME,SIZE,USED --noheadings --bytes 2>/dev/null)
+  zram=$(awk '$1 ~ /zram/ {print $2}' <<<"$swaps" | head -1)
+  other=$(awk '$1 !~ /zram/ {print $1}' <<<"$swaps" | paste -sd' ')
+  if [[ -n $zram ]]; then
+    report ok "Compressed swap" "zram, $(human_bytes "$zram")"
+  else
+    report warn "Compressed swap" "not set up" "see docs/guide.md, section Tuning"
+  fi
+  [[ -z $other ]] || report info "Other swap" "$other"
+
+  local size used pctd mount
+  while read -r _ size used _ pctd mount; do
+    pctd=${pctd%\%}
+    if ((pctd >= 90)); then
+      report fail "Disk $mount" "$(human_bytes "$used") of $(human_bytes "$size") used ($pctd%)" "docker system prune   and   sudo journalctl --vacuum-size=100M"
+    elif ((pctd >= 80)); then
+      report warn "Disk $mount" "$(human_bytes "$used") of $(human_bytes "$size") used ($pctd%)" "docker system prune   frees unused images"
+    else
+      report ok "Disk $mount" "$(human_bytes "$used") of $(human_bytes "$size") used ($pctd%)"
+    fi
+  done < <(df -P -B1 -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x vfat -x iso9660 -x udf 2>/dev/null | tail -n +2)
+
+  local src vg lv free
+  src=$(findmnt -no SOURCE /)
+  if [[ $src == /dev/mapper/* ]]; then
+    if read -r vg lv < <(as_root lvs --noheadings -o vg_name,lv_name "$src" 2>/dev/null); then
+      free=$(as_root vgs --noheadings --units b --nosuffix -o vg_free "$vg" 2>/dev/null | tr -d ' ')
+      if ((${free:-0} > 1073741824)); then
+        report warn "Unused disk space" "$(human_bytes "$free") not given to $vg/$lv" "sudo lvextend --resizefs -l +100%FREE /dev/$vg/$lv"
+      else
+        report ok "Disk allocation" "all space in $vg is in use"
+      fi
+    elif ((!HAVE_ROOT)); then
+      needs_root "Disk allocation"
+    fi
+  fi
+
+  local max=0 t f
+  for f in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input; do
+    [[ -r $f ]] || continue
+    t=$(<"$f") 2>/dev/null || continue
+    [[ $t =~ ^[0-9]+$ ]] && ((t > 0 && t < 150000 && t > max)) && max=$t
+  done
+  if ((max == 0)); then
+    report info "Temperature" "no sensors found (normal in a virtual machine)"
+  elif ((max >= 90000)); then
+    report fail "Temperature" "hottest sensor $((max / 1000)) °C" "clean the fans and vents; keep the air flow clear"
+  elif ((max >= 80000)); then
+    report warn "Temperature" "hottest sensor $((max / 1000)) °C" "check the vents are clear; see: sensors"
+  else
+    report ok "Temperature" "hottest sensor $((max / 1000)) °C"
+  fi
+
+  local virt
+  virt=$(systemd-detect-virt 2>/dev/null || true)
+  if [[ -n $virt && $virt != none ]]; then
+    report info "Machine" "virtual machine ($virt)"
+  elif is_laptop; then
+    check_battery
+  else
+    report info "Machine" "desktop or server"
+  fi
+}
+
+is_laptop() {
+  local chassis
+  chassis=$(cat /sys/class/dmi/id/chassis_type 2>/dev/null || echo 0)
+  [[ " 8 9 10 11 14 30 31 32 " == *" $chassis "* ]]
+}
+
+check_battery() {
+  local ps type ac="" cap="" state=""
+  for ps in /sys/class/power_supply/*; do
+    [[ -r $ps/type ]] || continue
+    type=$(<"$ps/type")
+    case $type in
+      Mains | USB) [[ $(cat "$ps/online" 2>/dev/null) == 1 ]] && ac=1 || ac=${ac:-0} ;;
+      Battery)
+        [[ $(cat "$ps/scope" 2>/dev/null) == Device ]] && continue   # mouse, keyboard...
+        cap=$(cat "$ps/capacity" 2>/dev/null); state=$(cat "$ps/status" 2>/dev/null) ;;
+    esac
+  done
+  local battery=""
+  [[ -n $cap ]] && battery=", battery $cap% ($state)"
+  if [[ $ac == 0 ]]; then
+    report warn "Machine" "laptop running on battery$battery" "plug in the charger"
+  else
+    report ok "Machine" "laptop on mains power$battery"
+  fi
+}
+
+# ── Network ──────────────────────────────────────────────────────────────────
+check_network() {
+  local path ifc ip4 found=0
+  for path in /sys/class/net/*; do
+    [[ -e $path/device ]] || continue
+    ifc=${path##*/}; found=1
+    ip4=$(ip -4 -o addr show dev "$ifc" 2>/dev/null | awk '{print $4}' | paste -sd' ')
+    if [[ -d $path/wireless || -L $path/phy80211 ]]; then
+      check_wifi "$ifc" "$ip4"
+    else
+      local carrier speed
+      carrier=$(cat "$path/carrier" 2>/dev/null || echo 0)
+      speed=$(cat "$path/speed" 2>/dev/null || echo "")
+      [[ $speed =~ ^[0-9]+$ ]] && ((speed > 0)) && speed=", $speed Mb/s" || speed=""
+      if [[ $carrier == 1 && -n $ip4 ]]; then
+        report ok "Ethernet $ifc" "connected, $ip4$speed"
+      elif [[ $carrier == 1 ]]; then
+        report warn "Ethernet $ifc" "cable in, but no IP address" "networkctl status $ifc   and   sudo netplan apply"
+      else
+        report info "Ethernet $ifc" "no cable connected"
+      fi
+    fi
+  done
+  ((found)) || report warn "Interfaces" "no network hardware found"
+
+  local defaults count
+  defaults=$(ip -4 route show default 2>/dev/null)
+  count=$(grep -c . <<<"$defaults")
+  if ((count == 0)); then
+    report fail "Default route" "none, so no internet access" "check the cable or Wi-Fi, then: sudo netplan apply"
+  else
+    local sorted first second
+    sorted=$(awk '{ m = 0; for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "metric") m = $(i + 1) } print m, d }' <<<"$defaults" | sort -n)
+    first=$(sed -n 1p <<<"$sorted"); second=$(sed -n 2p <<<"$sorted")
+    if ((count == 1)); then
+      report ok "Default route" "through ${first#* }"
+    elif [[ ${first%% *} == "${second%% *}" ]]; then
+      report warn "Default route" "${first#* } and ${second#* } have equal priority" "give Ethernet a lower route-metric: see docs/guide.md, Ethernet and Wi-Fi"
+    else
+      report ok "Default route" "through ${first#* }, backup $(tail -n +2 <<<"$sorted" | awk '{print $2}' | paste -sd' ')"
+    fi
+  fi
+
+  if getent ahostsv4 ubuntu.com >/dev/null 2>&1; then
+    report ok "Name lookups (DNS)" "working"
+  else
+    report fail "Name lookups (DNS)" "not working" "resolvectl status"
+  fi
+
+  if have curl && curl -fsS -m 6 -o /dev/null http://connectivity-check.ubuntu.com/ 2>/dev/null; then
+    report ok "Internet" "reachable"
+  elif timeout 5 bash -c '</dev/tcp/1.1.1.1/443' 2>/dev/null; then
+    report ok "Internet" "reachable"
+  else
+    report fail "Internet" "not reachable" "check the router, then: ip route"
+  fi
+
+  local f perms
+  for f in /etc/netplan/*.yaml; do
+    [[ -e $f ]] || continue
+    perms=$(stat -c %a "$f")
+    if [[ ${perms: -2} != 00 ]]; then
+      report warn "Network settings" "$f can be read by every user" "sudo chmod 600 $f"
+    fi
+  done
+}
+
+check_wifi() { # interface ipv4
+  local ifc=$1 ip4=$2 link ssid signal freq band ps
+  if ! have iw; then
+    report info "Wi-Fi $ifc" "${ip4:-no IP address} (install iw for details)"
+    return
+  fi
+  link=$(iw dev "$ifc" link 2>/dev/null)
+  if [[ $link == Connected* ]]; then
+    ssid=$(sed -n 's/^[[:space:]]*SSID: //p' <<<"$link")
+    signal=$(sed -n 's/^[[:space:]]*signal: \(-\{0,1\}[0-9]*\).*/\1/p' <<<"$link")
+    freq=$(sed -n 's/^[[:space:]]*freq: \([0-9]*\).*/\1/p' <<<"$link")
+    band=""
+    [[ -n $freq ]] && band=$(awk -v f="$freq" 'BEGIN { print (f < 3000 ? "2.4" : (f < 5925 ? "5" : "6")) " GHz" }')
+    if [[ -z $ip4 ]]; then
+      report warn "Wi-Fi $ifc" "joined \"$ssid\" but no IP address" "networkctl status $ifc"
+    elif [[ -n $signal ]] && ((signal < -75)); then
+      report warn "Wi-Fi $ifc" "\"$ssid\", $ip4, weak signal $signal dBm, $band" "move it closer to the router, or use Ethernet"
+    else
+      report ok "Wi-Fi $ifc" "\"$ssid\", $ip4, signal ${signal:-?} dBm, $band"
+    fi
+    ps=$(iw dev "$ifc" get power_save 2>/dev/null | awk '{print $NF}')
+    case $ps in
+      off) report ok "Wi-Fi power saving" "off" ;;
+      on) report warn "Wi-Fi power saving" "on (causes lag and dropped SSH sessions)" "sudo systemctl enable --now wifi-powersave-off@$ifc   (see docs/guide.md)" ;;
+      *) report info "Wi-Fi power saving" "unknown (the driver doesn't say)" ;;
+    esac
+  else
+    report info "Wi-Fi $ifc" "not connected"
+  fi
+}
+
+# ── Power ────────────────────────────────────────────────────────────────────
+check_power() {
+  local t not_masked=""
+  for t in sleep suspend hibernate hybrid-sleep; do
+    [[ $(systemctl is-enabled "$t.target" 2>/dev/null) == masked ]] || not_masked+="$t "
+  done
+  if [[ -z $not_masked ]]; then
+    report ok "Sleep" "turned off"
+  else
+    report warn "Sleep" "can still happen (${not_masked% })" "sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target"
+  fi
+
+  if is_laptop; then
+    local cfg lid ext key
+    cfg=$(systemd-analyze cat-config systemd/logind.conf 2>/dev/null)
+    lid=$(sed -n 's/^[[:space:]]*HandleLidSwitch=//p' <<<"$cfg" | tail -1)
+    ext=$(sed -n 's/^[[:space:]]*HandleLidSwitchExternalPower=//p' <<<"$cfg" | tail -1)
+    key=$(sed -n 's/^[[:space:]]*HandlePowerKey=//p' <<<"$cfg" | tail -1)
+    lid=${lid:-suspend}; ext=${ext:-$lid}
+    if [[ $lid == ignore && $ext == ignore ]]; then
+      report ok "Lid" "closing it does nothing"
+    else
+      report warn "Lid" "closing it will $lid (on battery) / $ext (on mains)" "see docs/guide.md, section Power"
+    fi
+    report info "Power button" "short press: ${key:-poweroff}"
+  fi
+
+  local blank
+  blank=$(cat /sys/module/kernel/parameters/consoleblank 2>/dev/null || echo 0)
+  if ((blank > 0)); then
+    report info "Screen" "turns off after $((blank / 60)) idle minute(s)"
+  else
+    report info "Screen" "never turns off by itself"
+  fi
+}
+
+# ── Security ─────────────────────────────────────────────────────────────────
+check_security() {
+  if systemctl is-active -q ssh.service 2>/dev/null || systemctl is-active -q ssh.socket 2>/dev/null; then
+    report ok "SSH server" "running"
+  else
+    report fail "SSH server" "not running" "sudo systemctl enable --now ssh"
+  fi
+
+  local cfg
+  cfg=$(as_root sshd -T 2>/dev/null)
+  if [[ -n $cfg ]]; then
+    local pass kbd root users
+    pass=$(awk '$1 == "passwordauthentication" {print $2}' <<<"$cfg")
+    kbd=$(awk '$1 == "kbdinteractiveauthentication" {print $2}' <<<"$cfg")
+    root=$(awk '$1 == "permitrootlogin" {print $2}' <<<"$cfg")
+    users=$(awk '$1 == "allowusers" {print $2}' <<<"$cfg" | paste -sd' ')
+    if [[ $pass == no && $kbd == no ]]; then
+      report ok "SSH login" "keys only (passwords refused)"
+    else
+      report warn "SSH login" "passwords accepted" "after copying your key, see docs/guide.md, section SSH"
+    fi
+    case $root in
+      no) report ok "SSH root login" "refused" ;;
+      yes) report fail "SSH root login" "allowed with a password" "set PermitRootLogin no (docs/guide.md, section SSH)" ;;
+      *) report info "SSH root login" "allowed with a key only ($root)" "set PermitRootLogin no (docs/guide.md, section SSH)" ;;
+    esac
+    report info "SSH users" "${users:-anyone with an account}"
+  elif ((!HAVE_ROOT)); then
+    needs_root "SSH settings"
+  fi
+
+  local keys=0 ak=$TARGET_HOME/.ssh/authorized_keys
+  if [[ -r $ak ]]; then
+    keys=$(grep -cE '^(ssh-|ecdsa-|sk-)' "$ak")
+  elif ((HAVE_ROOT)); then
+    keys=$(as_root grep -cE '^(ssh-|ecdsa-|sk-)' "$ak" 2>/dev/null || echo 0)
+  fi
+  if ((keys > 0)); then
+    report ok "SSH keys" "$keys allowed for $TARGET_USER" "review them: cat ~/.ssh/authorized_keys"
+  else
+    report warn "SSH keys" "none for $TARGET_USER" "from your computer: ssh-copy-id $TARGET_USER@$(hostname)"
+  fi
+  if ((HAVE_ROOT)) && as_root test -s /root/.ssh/authorized_keys; then
+    report warn "Root's SSH keys" "present" "if you didn't add them: sudo cat /root/.ssh/authorized_keys"
+  fi
+
+  if ! have ufw; then
+    report warn "Firewall" "ufw is not installed" "sudo apt install ufw (docs/guide.md, section Firewall)"
+  elif ((HAVE_ROOT)); then
+    local st rules
+    st=$(as_root ufw status verbose 2>/dev/null)
+    if grep -q '^Status: active' <<<"$st"; then
+      rules=$(grep -cE '(ALLOW|DENY|LIMIT|REJECT)' <<<"$st")
+      report ok "Firewall" "on, $(sed -n 's/^Default: //p' <<<"$st" | cut -d, -f1), $rules rules" "sudo ufw status"
+    else
+      report fail "Firewall" "off" "sudo ufw allow OpenSSH && sudo ufw enable"
+    fi
+  elif grep -q '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; then
+    report ok "Firewall" "on (rules need sudo to read)"
+  else
+    report fail "Firewall" "off" "sudo ufw allow OpenSSH && sudo ufw enable"
+  fi
+
+  check_open_ports
+
+  local uid0
+  uid0=$(awk -F: '$3 == 0 && $1 != "root" {print $1}' /etc/passwd | paste -sd' ')
+  [[ -z $uid0 ]] || report fail "Accounts" "with root powers besides root: $uid0" "nobody but root should have user ID 0"
+  report info "Admins (sudo)" "$(getent group sudo | cut -d: -f4 | sed 's/,/, /g; s/^$/none/')"
+  if getent group docker >/dev/null; then
+    report info "Docker users" "$(getent group docker | cut -d: -f4 | sed 's/,/, /g; s/^$/none/') (equal to root)"
+  fi
+
+  if [[ $(cat /sys/module/apparmor/parameters/enabled 2>/dev/null) == Y ]]; then
+    report ok "AppArmor" "on"
+  else
+    report warn "AppArmor" "off" "it's on by default on Ubuntu; check the kernel command line"
+  fi
+}
+
+firewall_on() {
+  if ((HAVE_ROOT)); then as_root ufw status 2>/dev/null | grep -q '^Status: active'
+  else grep -q '^ENABLED=yes' /etc/ufw/ufw.conf 2>/dev/null; fi
+}
+
+# Lists ports that other machines can reach. Loopback and Tailscale addresses
+# are private; SSH, DHCP and Tailscale's own port are expected.
+check_open_ports() {
+  local ss_out proto local_addr process addr port exposed=() unexpected=()
+  if ((HAVE_ROOT)); then ss_out=$(as_root ss -H -tulnp 2>/dev/null); else ss_out=$(ss -H -tuln 2>/dev/null); fi
+  while read -r proto _ _ _ local_addr _ process; do
+    [[ -n $local_addr ]] || continue
+    port=${local_addr##*:}; addr=${local_addr%:*}; addr=${addr#[}; addr=${addr%]}; addr=${addr%%%*}
+    case $addr in
+      127.* | ::1 | 100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].* | fd7a:115c:a1e0:*) continue ;;
+    esac
+    [[ $proto == udp && ($port == 68 || $port == 546) ]] && continue   # DHCP client
+    local name
+    name=$(sed -n 's/.*(("\([^"]*\)".*/\1/p' <<<"$process")
+    exposed+=("$proto/$port${name:+ ($name)}")
+    case "$proto/$port" in
+      tcp/22 | udp/41641) ;;
+      *) unexpected+=("$proto/$port${name:+ ($name)}") ;;
+    esac
+  done <<<"$ss_out"
+  mapfile -t exposed < <(printf '%s\n' "${exposed[@]}" | sort -u)
+  mapfile -t unexpected < <(printf '%s\n' "${unexpected[@]}" | grep . | sort -u)
+  if ((${#unexpected[@]})) && firewall_on; then
+    report ok "Listening ports" "${exposed[*]}; the firewall only lets in what it allows" "sudo ufw status   (Docker's published ports are listed under Docker)"
+  elif ((${#unexpected[@]})); then
+    report warn "Open ports" "reachable from the network: ${unexpected[*]}" "make sure each one is meant to be open, or turn on the firewall"
+  else
+    report ok "Open ports" "${exposed[*]:-none}${exposed[*]:+ (expected)}"
+  fi
+}
+
+# ── Remote access ────────────────────────────────────────────────────────────
+check_remote() {
+  if ! have tailscale; then
+    report info "Tailscale" "not installed (optional)" "docs/guide.md, section Remote access"
+    return
+  fi
+  local js state dns ips expiry online
+  js=$(tailscale status --json 2>/dev/null)
+  if [[ -z $js ]] || ! have python3; then
+    report warn "Tailscale" "installed, but its state can't be read" "sudo systemctl status tailscaled"
+    return
+  fi
+  {
+    read -r state; read -r dns; read -r ips; read -r expiry; read -r online
+  } < <(python3 -c '
+import json, sys
+d = json.load(sys.stdin); s = d.get("Self") or {}
+print(d.get("BackendState", ""))
+print((s.get("DNSName") or "").rstrip("."))
+print(" ".join(s.get("TailscaleIPs") or []))
+print(s.get("KeyExpiry") or "")
+print(sum(1 for p in (d.get("Peer") or {}).values() if p.get("Online")))
+' <<<"$js" 2>/dev/null)
+  case $state in
+    Running) report ok "Tailscale" "connected as ${dns:-?} (${ips%% *})" ;;
+    NeedsLogin) report warn "Tailscale" "not logged in" "sudo tailscale up   and open the link it prints"; return ;;
+    Stopped) report warn "Tailscale" "turned off" "sudo tailscale up"; return ;;
+    *) report fail "Tailscale" "state: ${state:-unknown}" "sudo systemctl restart tailscaled"; return ;;
+  esac
+  if [[ -z $expiry ]]; then
+    report ok "Tailscale key" "never expires"
+  else
+    local days
+    days=$(( ($(date -d "$expiry" +%s 2>/dev/null || date +%s) - $(date +%s)) / 86400 ))
+    if ((days < 14)); then
+      report warn "Tailscale key" "expires in $days days, then the server drops off" "admin console > Machines > ⋯ > Disable key expiry"
+    else
+      report info "Tailscale key" "expires in $days days" "admin console > Machines > ⋯ > Disable key expiry"
+    fi
+  fi
+  report info "Tailscale devices" "${online:-0} others online"
+  local served
+  served=$(tailscale serve status 2>/dev/null | grep -oE 'https://[^ ]+' | sort -u | paste -sd' ')
+  [[ -z $served ]] || report info "Shared on Tailscale" "$served"
+}
+
+# ── Docker ───────────────────────────────────────────────────────────────────
+DOCKER=()
+docker_access() {
+  if docker info >/dev/null 2>&1; then
+    DOCKER=(docker)
+  elif ((HAVE_ROOT)) && as_root docker info >/dev/null 2>&1; then
+    DOCKER=("${AS_ROOT[@]}" docker)
+  fi
+}
+
+check_docker() {
+  if ! have docker; then
+    report info "Docker" "not installed" "docs/guide.md, section Docker"
+    return
+  fi
+  if ! systemctl is-active -q docker 2>/dev/null; then
+    report fail "Docker" "not running" "sudo systemctl start docker   and   journalctl -b -u docker"
+    return
+  fi
+  if id -nG "$TARGET_USER" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+    if ((EUID != 0)) && ! id -nG | tr ' ' '\n' | grep -qx docker; then
+      report warn "Docker access" "$TARGET_USER was added to the docker group but this login predates it" "log out and back in"
+    else
+      report ok "Docker access" "$TARGET_USER can use docker without sudo"
+    fi
+  else
+    report info "Docker access" "$TARGET_USER needs sudo for docker" "sudo usermod -aG docker $TARGET_USER   (root-equivalent)"
+  fi
+  docker_access
+  if ((${#DOCKER[@]} == 0)); then
+    needs_root "Docker details"
+    return
+  fi
+
+  local ver info live driver
+  ver=$("${DOCKER[@]}" version --format '{{.Server.Version}}' 2>/dev/null)
+  info=$("${DOCKER[@]}" info --format '{{.LiveRestoreEnabled}} {{.LoggingDriver}}' 2>/dev/null)
+  read -r live driver <<<"$info"
+  report ok "Docker" "running, version ${ver:-?}"
+  if [[ $live == true ]]; then
+    report ok "Docker settings" "live restore on, logs: $driver"
+  else
+    report warn "Docker settings" "live restore off, logs: $driver" "see docs/guide.md, section Docker (daemon.json)"
+  fi
+  if grep -Eq '"ip"[[:space:]]*:[[:space:]]*"127\.0\.0\.1"' /etc/docker/daemon.json 2>/dev/null; then
+    report ok "Published ports" "private to this server unless an address is named"
+  else
+    report warn "Published ports" "open to the whole network by default, bypassing the firewall" "see docs/guide.md, section Docker (daemon.json)"
+  fi
+
+  local line name state status running=0 stopped=0 bad=() exited=()
+  while IFS='|' read -r name state status; do
+    [[ -n $name ]] || continue
+    case $state in
+      running)
+        ((running++))
+        [[ $status == *"(unhealthy)"* ]] && bad+=("$name (unhealthy)") ;;
+      restarting) bad+=("$name (restarting)") ;;
+      exited)
+        ((stopped++))
+        [[ $status =~ Exited\ \(([0-9]+)\) && ${BASH_REMATCH[1]} != 0 ]] && exited+=("$name (exit ${BASH_REMATCH[1]})") ;;
+      *) ((stopped++)) ;;
+    esac
+  done < <("${DOCKER[@]}" ps -a --format '{{.Names}}|{{.State}}|{{.Status}}' 2>/dev/null)
+  if ((${#bad[@]})); then
+    report fail "Containers" "$running running; problems: ${bad[*]}" "docker logs --tail 50 NAME"
+  elif ((${#exited[@]})); then
+    report warn "Containers" "$running running; stopped with an error: ${exited[*]}" "docker logs --tail 50 NAME"
+  else
+    report ok "Containers" "$running running, $stopped stopped"
+  fi
+
+  local public=()
+  while IFS='|' read -r name line; do
+    [[ $line =~ (0\.0\.0\.0|\[::\]|:::)[0-9]*:([0-9]+)- ]] && public+=("$name (${BASH_REMATCH[2]})")
+  done < <("${DOCKER[@]}" ps --format '{{.Names}}|{{.Ports}}' 2>/dev/null)
+  if ((${#public[@]})); then
+    report warn "Exposed containers" "${public[*]} listen on every address" "Docker ports bypass ufw: bind them to 127.0.0.1 or a chosen IP"
+  fi
+
+  local df
+  df=$("${DOCKER[@]}" system df --format '{{.Type}}: {{.Size}} ({{.Reclaimable}} reclaimable)' 2>/dev/null | head -3 | paste -sd';' | sed 's/;/; /g')
+  [[ -z $df ]] || report info "Docker disk use" "$df" "docker system prune   removes what is unused"
+}
+
+# ── Apps ─────────────────────────────────────────────────────────────────────
+check_services() {
+  local dir=$HOMELAB_DIR/services
+  if [[ ! -d $dir ]]; then
+    report info "Apps" "no services folder at $dir" "clone the repository there, or set HOMELAB_DIR in /etc/homelab/homelab.conf"
+    return
+  fi
+  if ! have docker; then
+    report info "Apps" "Docker is not installed"
+    return
+  fi
+  ((${#DOCKER[@]})) || docker_access
+  if ((${#DOCKER[@]} == 0)); then
+    needs_root "Apps"
+    return
+  fi
+
+  local compose app rows name state status ports total up problems available=() any=0
+  for compose in "$dir"/*/compose.yaml; do
+    [[ -f $compose ]] || continue
+    app=$(basename "$(dirname "$compose")")
+    rows=$("${DOCKER[@]}" ps -a --filter "label=com.docker.compose.project=$app" \
+      --format '{{.Names}}|{{.State}}|{{.Status}}|{{.Ports}}' 2>/dev/null)
+    if [[ -z $rows ]]; then
+      available+=("$app")
+      continue
+    fi
+    any=1 total=0 up=0 problems=() ports=""
+    while IFS='|' read -r name state status ps_ports; do
+      ((total++))
+      if [[ $state == running && $status != *"(unhealthy)"* ]]; then
+        ((up++))
+      else
+        problems+=("$name: $status")
+      fi
+      ports+=$(grep -oE '[0-9.]+:[0-9]+->' <<<"$ps_ports" | sed 's/->//' | sort -u | paste -sd' ')" "
+    done <<<"$rows"
+    ports=$(xargs <<<"$ports")
+    if ((${#problems[@]})); then
+      report fail "$app" "$up of $total containers up; ${problems[*]}" "cd $dir/$app && docker compose logs --tail 50"
+    else
+      report ok "$app" "running${ports:+ on $ports}"
+    fi
+    if [[ -f $dir/$app/.env && $(stat -c %a "$dir/$app/.env") != 600 ]]; then
+      report warn "$app secrets" "$dir/$app/.env can be read by others" "chmod 600 $dir/$app/.env"
+    fi
+  done
+  ((any)) || report info "Apps" "none installed" "$dir/install.sh"
+  ((${#available[@]} == 0)) || report info "Not installed" "${available[*]}" "$dir/install.sh"
+}
+
+# ── Main ─────────────────────────────────────────────────────────────────────
+main() {
+  if ((!JSON)); then
+    printf '%sHome lab status: %s%s   %s%s%s\n' "$C_BOLD" "$(hostname)" "$C_OFF" "$C_DIM" "$(date '+%Y-%m-%d %H:%M %Z')" "$C_OFF"
+    ((HAVE_ROOT)) || printf '%sSome checks need sudo and are skipped. For all of them: sudo homelab-status%s\n' "$C_DIM" "$C_OFF"
+  fi
+  local s
+  for s in "${SECTIONS[@]}"; do
+    [[ " ${WANTED[*]} " == *" $s "* ]] || continue
+    section "$s"
+    "check_$s"
+  done
+
+  if ((JSON)); then
+    local IFS=,
+    printf '{"host":%s,"time":%s,"summary":{"ok":%d,"warnings":%d,"problems":%d},"checks":[%s]}\n' \
+      "$(json_str "$(hostname)")" "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" \
+      "$N_OK" "$N_WARN" "$N_FAIL" "${JSON_ITEMS[*]}"
+  else
+    printf '\n%sSummary:%s %s%d ok%s, %s%d warning(s)%s, %s%d problem(s)%s\n' "$C_BOLD" "$C_OFF" \
+      "$C_OK" "$N_OK" "$C_OFF" "$C_WARN" "$N_WARN" "$C_OFF" "$C_FAIL" "$N_FAIL" "$C_OFF"
+  fi
+  if ((N_FAIL)); then return 2; elif ((N_WARN)); then return 1; fi
+  return 0
+}
+
+main

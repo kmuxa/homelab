@@ -1,0 +1,17 @@
+# macOS / editors
+.DS_Store
+*.swp
+.vscode/
+.idea/
+
+# Your own settings (may contain passwords and keys)
+ansible/config.yml
+ansible/inventory.yml
+ansible/host_vars/
+*.retry
+
+# App secrets and data created on the server by services/install.sh
+services/telegram.env
+services/*/.env
+services/*/.env.*
+services/*/*/

@@ -1,0 +1,11 @@
+// {{ ansible_managed }}
+{% if unattended_upgrades_third_party | bool %}
+// Also keep Docker and Tailscale up to date (when their repositories are set up).
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Docker,codename=${distro_codename},label=Docker CE";
+        "origin=Tailscale,codename=${distro_codename}";
+};
+{% endif %}
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "{{ 'true' if unattended_upgrades_auto_reboot | bool else 'false' }}";
+Unattended-Upgrade::Automatic-Reboot-Time "{{ unattended_upgrades_reboot_time }}";

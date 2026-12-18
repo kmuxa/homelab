@@ -1,0 +1,57 @@
+---
+- name: Never suspend or hibernate
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+  loop: [sleep.target, suspend.target, hibernate.target, hybrid-sleep.target]
+  when: disable_sleep | bool
+
+- name: Laptop settings
+  when: homelab_is_laptop | bool
+  block:
+    - name: Create the login manager settings folder
+      ansible.builtin.file:
+        path: /etc/systemd/logind.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Ignore the lid and the power button
+      ansible.builtin.template:
+        src: logind-homelab.conf.j2
+        dest: /etc/systemd/logind.conf.d/60-homelab.conf
+        mode: "0644"
+      register: power_logind
+
+    # Reloads the settings without ending anyone's session.
+    - name: Apply the login manager settings
+      ansible.builtin.command: systemctl kill --signal=HUP systemd-logind
+      when: power_logind is changed
+      changed_when: true
+
+- name: Turn the screen off when idle
+  when: console_blank_minutes | int > 0
+  block:
+    - name: Check whether this machine boots with GRUB
+      ansible.builtin.stat:
+        path: /usr/sbin/update-grub
+      register: power_grub
+
+    - name: Add the screen blanking setting to GRUB
+      ansible.builtin.copy:
+        dest: /etc/default/grub.d/90-homelab.cfg
+        mode: "0644"
+        content: |
+          # Managed by the home lab setup: blank the console after {{ console_blank_minutes }} idle minute(s).
+          GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT consoleblank={{ console_blank_minutes | int * 60 }}"
+      when: power_grub.stat.exists
+      register: power_grub_cfg
+
+    - name: Update GRUB
+      ansible.builtin.command: update-grub
+      when: power_grub_cfg is changed
+      changed_when: true
+
+    - name: Note that a reboot is needed
+      ansible.builtin.set_fact:
+        homelab_reboot_reasons: "{{ homelab_reboot_reasons + ['the screen blanking setting takes effect at the next boot'] }}"
+      when: power_grub_cfg is changed

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the linters
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          pip install --quiet ansible-lint yamllint
+
+      - name: shellcheck
+        run: shellcheck -x setup.sh bin/homelab-status services/*.sh
+
+      - name: yamllint
+        run: yamllint .
+
+      - name: ansible-lint
+        run: |
+          ansible-galaxy collection install -r ansible/requirements.yml
+          ansible-lint --offline ansible/site.yml
+
+      - name: Playbook syntax
+        working-directory: ansible
+        run: ansible-playbook -i inventory.local.yml site.yml --syntax-check
+
+      - name: Compose files
+        run: |
+          for f in services/*/compose.yaml; do
+            echo "$f"
+            DNS_BIND_IP=127.0.0.1 IMGPROXY_KEY=00 IMGPROXY_SALT=00 \
+              docker compose -f "$f" config --quiet
+          done

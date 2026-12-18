@@ -1,0 +1,14 @@
+---
+# ansible-lint settings. Run from the repository root: ansible-lint
+profile: production
+exclude_paths:
+  - .github/
+  - services/
+skip_list:
+  # homelab_* facts (notes, the user, the interfaces) are shared by every role on purpose.
+  - var-naming[no-role-prefix]
+  # Changes are applied right after they're made, in order, so the output reads
+  # step by step and a failure points at the change that caused it.
+  - no-handler
+  # "git describe" on the controller only reads the version; the git module clones.
+  - command-instead-of-module

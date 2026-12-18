@@ -1,0 +1,135 @@
+---
+# Leaves the installer's network setup alone, except to:
+#  - connect to Wi-Fi when wifi_ssid is set
+#  - when both Ethernet and Wi-Fi exist: prefer Ethernet, and don't let boot
+#    wait for whichever one is unplugged
+#  - turn off Wi-Fi power saving
+- name: Install the Wi-Fi tools
+  ansible.builtin.apt:
+    name: [iw, wpasupplicant, wireless-regdb]
+    state: present
+    install_recommends: false
+  when: homelab_wireless | length > 0
+
+- name: Read the current network configuration
+  ansible.builtin.command: netplan get
+  register: network_netplan
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+
+- name: Work out which interfaces to manage
+  ansible.builtin.set_fact:
+    network_eth: "{{ ((network_netplan.stdout | from_yaml) | default({}, true)).ethernets | default({}) }}"
+    network_wifis: "{{ ((network_netplan.stdout | from_yaml) | default({}, true)).wifis | default({}) }}"
+    network_wifi_iface: "{{ wifi_interface if wifi_interface | length > 0 else (homelab_wireless | first | default('')) }}"
+    network_wired_dhcp: []
+
+# Wired interfaces set to DHCP, or not configured at all (unless the installer
+# matched interfaces by MAC address, in which case new entries could clash).
+# Interfaces with a static address are never touched.
+- name: Pick the wired interfaces that use DHCP
+  ansible.builtin.set_fact:
+    network_wired_dhcp: "{{ network_wired_dhcp + [item] }}"
+  loop: "{{ homelab_wired }}"
+  when: >-
+    (item in network_eth and network_eth[item].dhcp4 | default(false) | bool)
+    or (item not in network_eth and network_eth.values() | selectattr('match', 'defined') | list | length == 0)
+
+- name: Decide what the configuration should contain
+  ansible.builtin.set_fact:
+    network_wifi_used: "{{ network_wifi_iface | length > 0 and (wifi_ssid | length > 0 or network_wifi_iface in network_wifis) }}"
+    network_wifi_dhcp: >-
+      {{ network_wifi_iface not in network_wifis or network_wifis[network_wifi_iface].dhcp4 | default(false) | bool }}
+
+# Wired entries are only needed when Wi-Fi is in use too (route preference, and
+# not waiting at boot for whichever one is unplugged).
+- name: Decide what the configuration should contain (continued)
+  ansible.builtin.set_fact:
+    network_manage_wired: "{{ network_wifi_used and network_wired_dhcp | length > 0 }}"
+    network_manage_wifi: >-
+      {{ network_wifi_used and (wifi_ssid | length > 0 or wifi_regulatory_domain | length > 0
+         or (network_wifi_dhcp and network_wired_dhcp | length > 0)) }}
+
+- name: Show the network plan
+  vars:
+    network_wifi_text: >-
+      {{ wifi_ssid if wifi_ssid | length > 0
+         else ('as set up by the installer' if network_wifi_iface in network_wifis else 'not configured') }}
+    network_both_text: >-
+      {{ ('Ethernet is used first, Wi-Fi is the backup' if prefer_ethernet | bool else 'both used, no preference')
+         if network_manage_wired else 'not both in use, nothing to arrange' }}
+  ansible.builtin.debug:
+    msg:
+      - "Wired interfaces:   {{ homelab_wired | join(', ') if homelab_wired else 'none' }}"
+      - "Wireless interface: {{ network_wifi_iface if network_wifi_iface else 'none' }}"
+      - "Wi-Fi network:      {{ network_wifi_text }}"
+      - "Ethernet and Wi-Fi: {{ network_both_text }}"
+
+- name: Write the home lab network configuration
+  ansible.builtin.template:
+    src: 60-homelab.yaml.j2
+    dest: /etc/netplan/60-homelab.yaml
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  diff: false        # it may contain the Wi-Fi password
+  register: network_config
+  when: network_manage_wired or network_manage_wifi
+
+- name: Apply the network configuration
+  when: network_config is changed
+  block:
+    - name: Check the network configuration
+      ansible.builtin.command: netplan generate
+      changed_when: false
+      check_mode: false   # only reads, so safe to run in --check mode
+
+    - name: Apply it (the connection may pause for a few seconds)
+      ansible.builtin.command: netplan apply
+      async: 90
+      poll: 0
+      changed_when: true
+
+    - name: Wait for the connection to come back
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        timeout: 120
+
+  rescue:
+    - name: Put the previous configuration back
+      ansible.builtin.copy:
+        src: "{{ network_config.backup_file }}"
+        dest: /etc/netplan/60-homelab.yaml
+        remote_src: true
+        mode: "0600"
+      when: network_config.backup_file is defined
+
+    - name: Remove the new configuration
+      ansible.builtin.file:
+        path: /etc/netplan/60-homelab.yaml
+        state: absent
+      when: network_config.backup_file is not defined
+
+    - name: Stop here
+      ansible.builtin.fail:
+        msg: >-
+          The new network configuration was rejected, so it was undone (run "sudo netplan apply"
+          if the network still misbehaves). See the error above.
+
+- name: Turn off Wi-Fi power saving
+  when: wifi_powersave_off | bool and homelab_wireless | length > 0
+  block:
+    - name: Install the power saving service
+      ansible.builtin.copy:
+        src: wifi-powersave-off@.service
+        dest: /etc/systemd/system/wifi-powersave-off@.service
+        mode: "0644"
+
+    - name: Enable it for each wireless interface
+      ansible.builtin.systemd_service:
+        name: "wifi-powersave-off@{{ item }}.service"
+        enabled: true
+        state: started
+        daemon_reload: true
+      loop: "{{ homelab_wireless }}"

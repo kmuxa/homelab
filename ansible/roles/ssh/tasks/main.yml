@@ -1,0 +1,61 @@
+---
+- name: Install the OpenSSH server
+  ansible.builtin.apt:
+    name: openssh-server
+    state: present
+
+# sshd -t needs this folder, which only exists once the SSH service has started.
+- name: Create the SSH privilege separation folder
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    mode: "0755"
+
+- name: Add the public keys for {{ homelab_user }}
+  ansible.posix.authorized_key:
+    user: "{{ homelab_user }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ ssh_authorized_keys }}"
+  loop_control:
+    label: "{{ item.split()[0:3:2] | join(' ') }}"
+
+- name: Count the keys allowed to log in as {{ homelab_user }}
+  ansible.builtin.shell: |
+    set -o pipefail
+    grep -cE '^(ssh-|ecdsa-|sk-)' {{ homelab_home | quote }}/.ssh/authorized_keys 2>/dev/null || true
+  args:
+    executable: /bin/bash
+  register: ssh_key_count
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+
+- name: Harden the SSH server
+  when: ssh_harden | bool
+  block:
+    - name: Skip hardening while no key is installed
+      ansible.builtin.set_fact:
+        homelab_notes: >-
+          {{ homelab_notes + ['SSH password login is still ON because ' ~ homelab_user ~ ' has no SSH key yet.
+          Copy one with ssh-copy-id (see docs/guide.md, step 4), or set ssh_authorized_keys, then run again.'] }}
+      when: ssh_key_count.stdout | int == 0
+
+    - name: Write the SSH hardening settings
+      ansible.builtin.template:
+        src: 00-homelab.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-homelab.conf
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      when: ssh_key_count.stdout | int > 0
+      notify: Restart SSH
+
+- name: Make sure the SSH server is running
+  ansible.builtin.systemd_service:
+    name: ssh
+    enabled: true
+    state: started
+
+- name: Check the full SSH configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode

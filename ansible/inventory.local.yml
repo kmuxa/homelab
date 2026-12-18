@@ -1,0 +1,6 @@
+---
+# Used by ../setup.sh to configure the machine it runs on.
+homelab:
+  hosts:
+    localhost:
+      ansible_connection: local

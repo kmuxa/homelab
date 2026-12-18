@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Login]
+{% if laptop_ignore_lid | bool %}
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+{% endif %}
+{% if laptop_ignore_power_key | bool %}
+# A short press does nothing. Holding the button still forces the machine off.
+HandlePowerKey=ignore
+{% endif %}

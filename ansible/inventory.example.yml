@@ -1,0 +1,9 @@
+---
+# Copy to inventory.yml (ignored by Git) and fill in your server.
+# Run from another computer:  ansible-playbook site.yml -K
+homelab:
+  hosts:
+    server:                          # any name you like
+      ansible_host: 192.0.2.10       # the server's IP address or hostname
+      ansible_user: youruser         # the user you log in as (must be able to sudo)
+      # ansible_ssh_private_key_file: ~/.ssh/id_ed25519

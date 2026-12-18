@@ -1,0 +1,17 @@
+---
+base_packages:
+  - ca-certificates
+  - curl
+  - git
+  - htop
+  - locales
+  - lm-sensors
+  - lvm2
+  - nano
+  - pciutils
+  - python3
+  - rsync
+  - tmux
+  - ufw
+  - unattended-upgrades
+  - usbutils

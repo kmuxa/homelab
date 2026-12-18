@@ -1,0 +1,70 @@
+---
+# Every setting, with its default. Don't edit this file: put the settings you
+# want to change in ansible/config.yml (copy config.example.yml). setup.sh
+# loads it for you; from another computer, add  -e @config.yml
+
+# ── General ───────────────────────────────────────────────────────────────
+homelab_user: ""            # user to set up; empty = the user Ansible logs in as
+homelab_hostname: ""        # empty = keep the current hostname
+homelab_timezone: ""        # e.g. Europe/Berlin; empty = keep the current one
+homelab_locales: [en_US.UTF-8]   # generated so SSH sessions from other computers don't warn
+homelab_dir: ""             # where services/ lives on the server; empty = ~/homelab
+homelab_skip_os_check: false    # true = try other Ubuntu versions (unsupported)
+homelab_show_status: true       # run homelab-status at the end and show its report
+
+# ── Packages and updates (role: base) ─────────────────────────────────────
+apt_full_upgrade: true
+extra_packages: []                        # more apt packages to install
+unattended_upgrades_enabled: true         # install security updates automatically
+unattended_upgrades_third_party: true     # also update Docker and Tailscale automatically
+unattended_upgrades_auto_reboot: false    # reboot by itself when an update needs it
+unattended_upgrades_reboot_time: "04:00"
+grow_root_lv: true          # give the root volume the disk space the installer left unused
+
+# ── Network (role: network) ───────────────────────────────────────────────
+# Leave wifi_ssid empty to keep the network exactly as the installer set it up,
+# apart from route preference and power saving below.
+wifi_ssid: ""
+wifi_password: ""
+wifi_interface: ""          # empty = the first wireless interface found
+wifi_regulatory_domain: ""  # two-letter country code, e.g. US or DE; empty = driver default
+prefer_ethernet: true       # with both connected, send traffic over the cable
+wifi_powersave_off: true    # Wi-Fi power saving causes lag and dropped SSH sessions
+
+# ── Power (role: power) ───────────────────────────────────────────────────
+laptop_mode: auto           # auto (detect), true or false
+disable_sleep: true         # never suspend or hibernate
+console_blank_minutes: 1    # turn the screen off after this many idle minutes; 0 = never
+laptop_ignore_lid: true     # keep running with the lid closed (laptops only)
+laptop_ignore_power_key: true   # a short press of the power button does nothing (laptops only)
+
+# ── SSH (role: ssh) ───────────────────────────────────────────────────────
+ssh_authorized_keys: []     # public keys (the text, not file names) to allow for homelab_user
+ssh_harden: true            # key-only login, no root login; skipped while no key is installed
+ssh_allow_users: []         # empty = only homelab_user may log in over SSH
+
+# ── Firewall (role: firewall) ─────────────────────────────────────────────
+firewall_enabled: true
+firewall_allow: []          # extra rules, e.g. [{port: "80", proto: tcp, comment: web}]
+
+# ── Remote access (role: tailscale) ───────────────────────────────────────
+tailscale_enabled: true
+tailscale_authkey: ""       # optional: log in without a browser (https://login.tailscale.com/admin/settings/keys)
+tailscale_up_args: []       # e.g. ["--ssh"]
+
+# ── Docker (role: docker) ─────────────────────────────────────────────────
+docker_enabled: true
+docker_bind_localhost: true     # published ports listen on 127.0.0.1 unless an IP is named
+docker_log_max_size: 10m
+docker_log_max_file: 3
+
+# ── Tuning (role: tuning) ─────────────────────────────────────────────────
+zram_enabled: true
+zram_size: "min(ram / 2, 4096)"     # MB; zram-generator expression
+journald_max_use: 200M
+remove_snapd: true          # only removed when no snaps of your own are installed
+disable_services: [multipathd.service, multipathd.socket, ModemManager.service]
+disable_cloud_init: true    # only on machines installed from an ISO, never on cloud VMs
+
+# ── Services (role: services) ─────────────────────────────────────────────
+install_services: true      # copy services/ to homelab_dir (skipped when already there)

@@ -1,0 +1,63 @@
+---
+- name: Install the homelab-status command
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../bin/homelab-status"
+    dest: /usr/local/bin/homelab-status
+    mode: "0755"
+
+- name: Create the settings folder
+  ansible.builtin.file:
+    path: /etc/homelab
+    state: directory
+    mode: "0755"
+
+- name: Tell homelab-status where the services are
+  ansible.builtin.copy:
+    dest: /etc/homelab/homelab.conf
+    mode: "0644"
+    content: |
+      # Managed by the home lab setup. Read by homelab-status.
+      HOMELAB_USER={{ homelab_user | quote }}
+      HOMELAB_DIR={{ homelab_dir | quote }}
+
+- name: Find the version of the setup being applied
+  ansible.builtin.command: git -C {{ playbook_dir | quote }} describe --always --dirty --tags
+  delegate_to: localhost
+  become: false
+  register: status_version
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+  failed_when: false
+
+- name: Record this run
+  ansible.builtin.copy:
+    dest: /etc/homelab/last-run
+    mode: "0644"
+    content: |
+      LAST_RUN={{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') | quote }}
+      VERSION={{ (status_version.stdout if status_version.rc == 0 else 'unknown') | quote }}
+      TAGS={{ (ansible_run_tags | join(',')) | quote }}
+  changed_when: false   # bookkeeping, not a change to the server
+  when: not ansible_check_mode
+
+- name: Check the result
+  ansible.builtin.command: /usr/local/bin/homelab-status --no-color
+  environment:
+    SUDO_USER: "{{ homelab_user }}"
+  register: status_report
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode and homelab_show_status | bool
+
+- name: Status
+  ansible.builtin.debug:
+    msg: "{{ status_report.stdout_lines }}"
+  when: status_report.stdout_lines is defined
+
+- name: What to do next
+  ansible.builtin.debug:
+    msg: >-
+      {{ homelab_notes
+         + (['Reboot when convenient (sudo reboot): ' ~ (homelab_reboot_reasons | unique | join('; ')) ~ '.']
+            if homelab_reboot_reasons | length > 0 else [])
+         + ['Check the server any time with: homelab-status'] }}

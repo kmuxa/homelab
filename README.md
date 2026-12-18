@@ -1,2 +1,97 @@
 # homelab
-Homelab server setup
+
+Turn any machine running **Ubuntu Server** into a secure, always-on home lab server that you reach over SSH, at home and away, and that runs your apps in Docker.
+
+It works on a desktop, laptop, mini PC or virtual machine, connected by Ethernet, Wi-Fi or both. There are two ways to set it up, and they give the same result:
+
+- **By hand,** following [the step-by-step guide](docs/guide.md), which explains every command.
+- **Automatically,** by running `./setup.sh` on the server: an idempotent [Ansible](https://docs.ansible.com/) playbook that does the same steps, reports what it's doing as it goes, and is safe to run again at any time.
+
+Either way, `homelab-status` checks the server at any time and tells you what's wrong and how to fix it.
+
+## What you get
+
+| Area | What is set up | Setting to change it |
+|---|---|---|
+| Updates | all updates installed, then automatic security updates (including Docker and Tailscale) | `unattended_upgrades_*` |
+| Disk | the root volume grown to use the whole disk | `grow_root_lv` |
+| Network | Wi-Fi if you give its details; with both Ethernet and Wi-Fi, Ethernet is preferred and Wi-Fi is the backup; Wi-Fi power saving off | `wifi_*`, `prefer_ethernet` |
+| Power | never sleeps; on laptops, keeps running with the lid closed | `disable_sleep`, `laptop_*` |
+| SSH | key-only logins, no root login, only your user (turned on only once a key is installed) | `ssh_*` |
+| Firewall | ufw blocking all incoming connections except SSH and Tailscale | `firewall_*` |
+| Remote access | [Tailscale](https://tailscale.com), so no router ports are opened | `tailscale_*` |
+| Docker | from Docker's repository, small rotated logs, live restore, ports private by default | `docker_*` |
+| Tuning | compressed swap (zram), capped logs, unneeded services off | `zram_*`, `journald_max_use`, … |
+| Status | the `homelab-status` command | — |
+| Apps | optional apps installed from a menu: uptime checks, ad-blocking DNS, monitoring, logs, backups… | [docs/services.md](docs/services.md) |
+
+Every setting, with its default and an explanation, is in [`ansible/group_vars/all.yml`](ansible/group_vars/all.yml).
+
+## Requirements
+
+- A 64-bit x86 or ARM machine with **Ubuntu Server 24.04 LTS or 26.04 LTS** freshly installed (the guide shows how), at least 2 GB of RAM and 25 GB of disk.
+- An internet connection: Ethernet, Wi-Fi, or both.
+- Another computer with an SSH client (macOS, Linux or Windows 10/11).
+- Optional: a free Tailscale account.
+
+## Quick start
+
+1. Install Ubuntu Server and log in with an SSH key: [guide steps 1–5](docs/guide.md#1-what-you-need).
+2. On the server:
+   ```bash
+   git clone https://github.com/kmuxa/homelab.git ~/homelab && cd ~/homelab
+   cp ansible/config.example.yml ansible/config.yml   # optional: change settings
+   ./setup.sh
+   ```
+3. Do what it lists at the end (for example, log in to Tailscale or reboot), then check:
+   ```bash
+   sudo homelab-status
+   ```
+4. Optional: install some apps with `~/homelab/services/install.sh`.
+
+To preview the changes first, run `./setup.sh --check`. To run only some parts, use `./setup.sh --tags docker`. To skip some, use `./setup.sh --skip-tags tailscale`. If you'd rather run Ansible from your own computer over SSH, see [guide step 6](docs/guide.md#6-automated-setup).
+
+## Checking the server
+
+```bash
+sudo homelab-status            # everything
+homelab-status -q              # only warnings and problems
+homelab-status -s network      # one section
+homelab-status --json          # for scripts and monitoring
+```
+
+It checks the system (release, updates, reboot needed, failed services), resources (memory, disks, swap, temperature, battery), network (each interface, routes, DNS, internet, Wi-Fi signal and power saving), power, security (SSH, firewall, listening ports, accounts), Tailscale, Docker and your apps. It only reads, never changes anything, and exits with `0` (all good), `1` (warnings) or `2` (problems).
+
+## Layout
+
+```
+setup.sh                 runs the automated setup on the server
+bin/homelab-status       the status checker
+ansible/                 the playbook: one role per guide section
+  site.yml               the order of the roles
+  group_vars/all.yml     every setting and its default
+  config.example.yml     copy to config.yml for your own settings
+  roles/                 preflight, base, network, power, ssh, firewall,
+                         tailscale, docker, tuning, services, status
+services/                optional apps: install.sh, plus one Compose folder per app
+docs/
+  guide.md               the step-by-step guide
+  services.md            the apps
+  troubleshooting.md     common problems and fixes
+```
+
+## Security notes
+
+- Nothing is exposed to the internet: there's no port forwarding, and you get in remotely through Tailscale.
+- Password SSH logins are only turned off once a key is installed, so the setup can't lock you out.
+- Docker ports bypass the firewall, so Docker is set to publish them on `127.0.0.1` unless you name an address.
+- Secrets (the Wi-Fi password, app keys, alert tokens) stay on the server in files only root or your user can read, and are ignored by Git.
+- Being in the `docker` group is equivalent to root. Only your user is added.
+
+## Contributing
+
+Issues and pull requests are welcome. Each pull request is checked by CI with `shellcheck`, `yamllint`, `ansible-lint` and a syntax check of the playbook and the Compose files. To test a change for real, use a throwaway virtual machine (for example [Multipass](https://multipass.run) or [Lima](https://lima-vm.io)): run `./setup.sh` twice, and check the second run reports `changed=0`.
+
+## License
+
+[MIT](LICENSE). Contributions are accepted under the same license.

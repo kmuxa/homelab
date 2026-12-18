@@ -1,0 +1,42 @@
+---
+# Note: ports published by Docker containers bypass ufw. That is why the docker
+# role makes published ports listen on 127.0.0.1 unless you name an address.
+- name: Install ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+
+- name: Block incoming connections by default
+  community.general.ufw:
+    direction: incoming
+    default: deny
+
+- name: Allow outgoing connections
+  community.general.ufw:
+    direction: outgoing
+    default: allow
+
+- name: Allow SSH
+  community.general.ufw:
+    rule: allow
+    name: OpenSSH
+
+- name: Allow everything from your Tailscale network
+  community.general.ufw:
+    rule: allow
+    interface: tailscale0
+    direction: in
+  when: tailscale_enabled | bool
+
+- name: Add your own rules
+  community.general.ufw:
+    rule: "{{ item.rule | default('allow') }}"
+    port: "{{ item.port | string }}"
+    proto: "{{ item.proto | default('tcp') }}"
+    from_ip: "{{ item.from | default('any') }}"
+    comment: "{{ item.comment | default(omit) }}"
+  loop: "{{ firewall_allow }}"
+
+- name: Turn the firewall on
+  community.general.ufw:
+    state: enabled

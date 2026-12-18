@@ -1,0 +1,7 @@
+---
+# With live-restore on, running containers keep running during the restart.
+- name: Restart Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    state: restarted
+  when: not ansible_check_mode or 'docker-ce' in ansible_facts.packages

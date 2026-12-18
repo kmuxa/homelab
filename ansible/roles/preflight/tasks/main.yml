@@ -1,0 +1,113 @@
+---
+- name: Check this is a supported Ubuntu release
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version in ['24.04', '26.04'] or homelab_skip_os_check | bool
+      - ansible_facts.architecture in ['x86_64', 'aarch64']
+      - ansible_facts.service_mgr == 'systemd'
+    fail_msg: >-
+      This needs Ubuntu Server 24.04 or 26.04 LTS on x86-64 or arm64 with systemd.
+      Found {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}
+      on {{ ansible_facts.architecture }}. Set homelab_skip_os_check: true to try anyway.
+    quiet: true
+
+- name: List the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Find the login user
+  ansible.builtin.command: id -un
+  become: false
+  register: preflight_login_user
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+
+- name: Find the network interfaces
+  ansible.builtin.shell: |
+    set -eu
+    for path in /sys/class/net/*; do
+      [ -e "$path/device" ] || continue          # skip virtual interfaces
+      name=${path##*/}
+      if [ -d "$path/wireless" ] || [ -L "$path/phy80211" ]; then
+        echo "wireless $name"
+      else
+        echo "wired $name"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: preflight_ifaces
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+
+- name: Work out the settings for this machine
+  ansible.builtin.set_fact:
+    homelab_user: "{{ homelab_user if homelab_user | length > 0 else preflight_login_user.stdout }}"
+    homelab_is_laptop: >-
+      {{ (laptop_mode | string | lower == 'true')
+         or (laptop_mode | string | lower == 'auto'
+             and ansible_facts.form_factor in ['Laptop', 'Notebook', 'Portable', 'Sub Notebook',
+                                                'Convertible', 'Detachable', 'Hand Held']) }}
+    homelab_wired: "{{ preflight_ifaces.stdout_lines | select('match', '^wired ') | map('regex_replace', '^wired ', '') | list }}"
+    homelab_wireless: "{{ preflight_ifaces.stdout_lines | select('match', '^wireless ') | map('regex_replace', '^wireless ', '') | list }}"
+
+- name: Find the home folder of {{ homelab_user }}
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ homelab_user }}"
+
+- name: Set the home lab folder
+  ansible.builtin.set_fact:
+    homelab_home: "{{ ansible_facts.getent_passwd[homelab_user][4] }}"
+    homelab_dir: "{{ homelab_dir if homelab_dir | length > 0 else ansible_facts.getent_passwd[homelab_user][4] ~ '/homelab' }}"
+
+- name: Refuse to set up root as the home lab user
+  ansible.builtin.assert:
+    that: homelab_user != 'root'
+    fail_msg: >-
+      Log in as your normal user (one that can use sudo), not root, or set homelab_user.
+    quiet: true
+
+- name: Check the server can reach the Ubuntu package mirrors
+  ansible.builtin.uri:
+    url: http://archive.ubuntu.com/ubuntu/
+    method: HEAD
+    timeout: 15
+    status_code: [-1, 200, 301, 302, 403, 404]   # any reply means the connection works
+  register: preflight_internet
+  failed_when: false
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+
+- name: Stop if there is no internet connection
+  ansible.builtin.fail:
+    msg: >-
+      The server can't reach archive.ubuntu.com ({{ preflight_internet.msg | default('no reply') }}).
+      Connect it to the internet (Ethernet is simplest) and run again.
+  when: preflight_internet.status | default(-1) | int <= 0
+
+- name: Wi-Fi settings given but no wireless interface found
+  ansible.builtin.fail:
+    msg: >-
+      wifi_ssid is set, but this machine has no wireless interface that Linux can use.
+      Check the card is enabled in the firmware settings and that `lspci -nnk` shows a driver for it.
+  when: wifi_ssid | length > 0 and homelab_wireless | length == 0
+
+- name: Show what was found
+  vars:
+    preflight_os: "{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }} ({{ ansible_facts.architecture }})"
+    preflight_new_name: "{{ homelab_hostname if homelab_hostname not in ['', ansible_facts.hostname] else '' }}"
+    preflight_enabled: >-
+      {{ (['firewall'] if firewall_enabled | bool else []) + (['tailscale'] if tailscale_enabled | bool else [])
+         + (['docker'] if docker_enabled | bool else []) + (['services'] if install_services | bool else []) }}
+  ansible.builtin.debug:
+    msg:
+      - "System:     {{ preflight_os }}, {{ ansible_facts.memtotal_mb }} MB RAM, {{ ansible_facts.processor_vcpus }} CPUs"
+      - "Machine:    {{ ('virtual machine (' ~ ansible_facts.virtualization_type ~ ')') if ansible_facts.virtualization_role == 'guest'
+                        else ansible_facts.form_factor }}{{ ' (treated as a laptop)' if homelab_is_laptop else '' }}"
+      - "Hostname:   {{ ansible_facts.hostname }}{{ (' -> ' ~ preflight_new_name) if preflight_new_name else '' }}"
+      - "User:       {{ homelab_user }} (home lab folder: {{ homelab_dir }})"
+      - "Wired:      {{ homelab_wired | join(', ') if homelab_wired else 'none' }}"
+      - "Wireless:   {{ homelab_wireless | join(', ') if homelab_wireless else 'none' }}"
+      - "Enabled:    {{ preflight_enabled | join(', ') }}"

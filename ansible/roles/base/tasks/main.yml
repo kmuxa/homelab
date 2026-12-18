@@ -1,0 +1,115 @@
+---
+- name: Update the package lists
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install all available updates (can take a while)
+  ansible.builtin.apt:
+    upgrade: dist
+  when: apt_full_upgrade | bool
+  register: base_upgrade
+
+- name: Install the base packages
+  ansible.builtin.apt:
+    name: "{{ base_packages + extra_packages }}"
+    state: present
+    install_recommends: false
+
+- name: Generate locales
+  community.general.locale_gen:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ homelab_locales }}"
+
+- name: Set the hostname
+  when: homelab_hostname | length > 0
+  block:
+    - name: Set the hostname to {{ homelab_hostname }}
+      ansible.builtin.hostname:
+        name: "{{ homelab_hostname }}"
+        use: systemd
+
+    - name: Point the hostname at this machine in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s'
+        line: "127.0.1.1 {{ homelab_hostname }}"
+
+- name: Set the time zone to {{ homelab_timezone }}
+  community.general.timezone:
+    name: "{{ homelab_timezone }}"
+  when: homelab_timezone | length > 0
+
+- name: Configure automatic updates
+  when: unattended_upgrades_enabled | bool
+  block:
+    - name: Turn on daily automatic updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        mode: "0644"
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+          APT::Periodic::AutocleanInterval "7";
+
+    - name: Set the automatic update options
+      ansible.builtin.template:
+        src: 52homelab-unattended-upgrades.j2
+        dest: /etc/apt/apt.conf.d/52homelab-unattended-upgrades
+        mode: "0644"
+
+    - name: Start the automatic update service
+      ansible.builtin.systemd_service:
+        name: unattended-upgrades
+        enabled: true
+        state: started
+      when: not ansible_check_mode or 'unattended-upgrades' in ansible_facts.packages   # --check: not installed yet
+
+- name: Turn off automatic updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "0";
+  when: not unattended_upgrades_enabled | bool
+
+- name: Give the root volume the unused disk space
+  when: grow_root_lv | bool
+  block:
+    - name: Find the root volume and its free space
+      ansible.builtin.shell: |
+        set -euo pipefail
+        src=$(findmnt -no SOURCE /)
+        read -r vg lv < <(lvs --noheadings -o vg_name,lv_name "$src" 2>/dev/null) || exit 0
+        free=$(vgs --noheadings --units b --nosuffix -o vg_free "$vg" | tr -d ' ')
+        echo "$vg $lv $free"
+      args:
+        executable: /bin/bash
+      register: base_lvm
+      changed_when: false
+      check_mode: false   # only reads, so safe to run in --check mode
+
+    - name: Grow the root volume and its file system
+      ansible.builtin.command: lvextend --resizefs -l +100%FREE /dev/{{ base_lvm.stdout.split()[0] }}/{{ base_lvm.stdout.split()[1] }}
+      when:
+        - base_lvm.stdout | length > 0
+        - base_lvm.stdout.split()[2] | int > 1073741824   # more than 1 GiB free
+      register: base_lvextend
+      changed_when: true
+
+    - name: Note the root volume size
+      ansible.builtin.set_fact:
+        homelab_notes: "{{ homelab_notes + ['Root volume grown by ' ~ (base_lvm.stdout.split()[2] | int | human_readable) ~ '.'] }}"
+      when: base_lvextend is changed
+
+- name: Check whether a reboot is needed
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: base_reboot_required
+
+- name: Note that a reboot is needed
+  ansible.builtin.set_fact:
+    homelab_reboot_reasons: "{{ homelab_reboot_reasons + ['updates (for example a new kernel) were installed'] }}"
+  when: base_reboot_required.stat.exists

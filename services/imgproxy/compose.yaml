@@ -1,0 +1,24 @@
+services:
+  imgproxy:
+    image: ghcr.io/imgproxy/imgproxy:v4
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      IMGPROXY_KEY: ${IMGPROXY_KEY:?set by install.sh}
+      IMGPROXY_SALT: ${IMGPROXY_SALT:?set by install.sh}
+      IMGPROXY_ALLOWED_SOURCES: "https://,http://,local://"
+      IMGPROXY_ALLOW_PRIVATE_SOURCE_ADDRESSES: "false"   # cannot fetch from your LAN
+      IMGPROXY_LOCAL_FILESYSTEM_ROOT: /images
+      IMGPROXY_WORKERS: "${CPU_LIMIT:-1}"                # one per CPU; bounds memory use
+    volumes: ["./images:/images:ro"]
+    healthcheck:
+      test: ["CMD", "imgproxy", "health"]
+      interval: 60s
+    networks: [homelab]
+    mem_limit: 512m
+    cpus: ${CPU_LIMIT:-1}          # install.sh: up to 4, never more than the machine has
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  homelab:
+    external: true

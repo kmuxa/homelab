@@ -1,0 +1,42 @@
+# {{ ansible_managed }}
+# Merged over the installer's files in /etc/netplan. Check with: sudo netplan get
+network:
+  version: 2
+{% if network_manage_wired %}
+  ethernets:
+{% for iface in network_wired_dhcp %}
+    {{ iface }}:
+      dhcp4: true
+      optional: true           # don't hold up boot when the cable is unplugged
+{% if prefer_ethernet | bool %}
+      dhcp4-overrides:
+        route-metric: 100      # lower wins: Ethernet first
+{% endif %}
+{% endfor %}
+{% endif %}
+{% if network_manage_wifi %}
+  wifis:
+    {{ network_wifi_iface }}:
+{% if network_wifi_dhcp %}
+      dhcp4: true
+{% if network_manage_wired %}
+      optional: true
+{% if prefer_ethernet | bool %}
+      dhcp4-overrides:
+        route-metric: 600      # Wi-Fi is the backup
+{% endif %}
+{% endif %}
+{% endif %}
+{% if wifi_regulatory_domain | length > 0 %}
+      regulatory-domain: {{ wifi_regulatory_domain | upper | to_json }}
+{% endif %}
+{% if wifi_ssid | length > 0 %}
+      access-points:
+        {{ wifi_ssid | to_json }}:
+{% if wifi_password | length > 0 %}
+          password: {{ wifi_password | to_json }}
+{% else %}
+          {}
+{% endif %}
+{% endif %}
+{% endif %}

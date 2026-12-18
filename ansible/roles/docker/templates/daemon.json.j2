@@ -1,0 +1,16 @@
+{
+  "log-driver": "local",
+  "log-opts": {
+    "max-size": "{{ docker_log_max_size }}",
+    "max-file": "{{ docker_log_max_file }}"
+  },
+{% if docker_bind_localhost | bool %}
+  "ip": "127.0.0.1",
+  "default-network-opts": {
+    "bridge": {
+      "com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"
+    }
+  },
+{% endif %}
+  "live-restore": true
+}

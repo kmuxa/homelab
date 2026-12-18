@@ -1,0 +1,61 @@
+---
+- name: Add the Tailscale package repository
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    types: [deb]
+    uris: https://pkgs.tailscale.com/stable/ubuntu
+    suites: ["{{ ansible_facts.distribution_release }}"]
+    components: [main]
+    signed_by: https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_facts.distribution_release }}.gpg
+  register: tailscale_repo
+
+- name: Explain what --check can't show
+  ansible.builtin.debug:
+    msg: "--check: Tailscale isn't installed yet, so its install steps are skipped here. A real run installs it."
+  when: ansible_check_mode and 'tailscale' not in ansible_facts.packages
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+    update_cache: "{{ tailscale_repo is changed }}"
+  when: not ansible_check_mode or 'tailscale' in ansible_facts.packages   # --check: not installed yet
+
+- name: Start Tailscale
+  ansible.builtin.systemd_service:
+    name: tailscaled
+    enabled: true
+    state: started
+  when: not ansible_check_mode or 'tailscale' in ansible_facts.packages   # --check: not installed yet
+
+- name: Check whether this server is logged in to Tailscale
+  ansible.builtin.command: tailscale status --json
+  register: tailscale_status
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+  failed_when: false
+
+- name: Read the login state
+  ansible.builtin.set_fact:
+    tailscale_state: "{{ (tailscale_status.stdout | from_json).BackendState | default('Unknown') if tailscale_status.stdout | length > 0 else 'Unknown' }}"
+
+- name: Log in with the auth key
+  ansible.builtin.command:
+    argv: "{{ ['tailscale', 'up', '--auth-key=' ~ tailscale_authkey] + tailscale_up_args }}"
+  when: tailscale_state != 'Running' and tailscale_authkey | length > 0
+  no_log: true
+  changed_when: true
+
+- name: Note how to log in
+  ansible.builtin.set_fact:
+    homelab_notes: >-
+      {{ homelab_notes + ['Tailscale is installed but not logged in. Run: sudo tailscale up '
+      ~ (tailscale_up_args | join(' ')) ~ ' and open the link it prints.'] }}
+  when: tailscale_state != 'Running' and tailscale_authkey | length == 0
+
+- name: Note the key expiry setting
+  ansible.builtin.set_fact:
+    homelab_notes: >-
+      {{ homelab_notes + ['In the Tailscale admin console (https://login.tailscale.com/admin/machines), choose
+      "Disable key expiry" for this server so it stays reachable.'] }}
+  when: tailscale_state != 'Running'

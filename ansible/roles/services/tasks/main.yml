@@ -1,0 +1,68 @@
+---
+# Copies services/ to the server, unless setup.sh is running from a copy of
+# this repository that is already there.
+- name: Find where the repository is on the server
+  ansible.builtin.set_fact:
+    services_src: "{{ (playbook_dir ~ '/../services') | realpath }}"
+    services_dest: "{{ homelab_dir }}/services"
+
+- name: Copy the services folder
+  when: inventory_hostname != 'localhost' or services_src != services_dest
+  block:
+    - name: List the apps in the repository
+      ansible.builtin.find:
+        paths: "{{ services_src }}"
+        patterns: compose.yaml
+        recurse: true
+        depth: 2
+      delegate_to: localhost
+      become: false
+      register: services_found
+
+    - name: Create {{ homelab_dir }}
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ homelab_user }}"
+        group: "{{ homelab_user }}"
+        mode: "0750"
+      loop: ["{{ homelab_dir }}", "{{ services_dest }}"]
+
+    - name: Create a folder per app
+      ansible.builtin.file:
+        path: "{{ services_dest }}/{{ item | dirname | basename }}"
+        state: directory
+        owner: "{{ homelab_user }}"
+        group: "{{ homelab_user }}"
+        mode: "0750"
+      loop: "{{ services_found.files | map(attribute='path') | sort }}"
+      loop_control:
+        label: "{{ item | dirname | basename }}"
+
+    # Only the files in the repository are copied: app data, settings and
+    # secrets on the server are never touched.
+    - name: Copy the scripts
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ services_dest }}/"
+        owner: "{{ homelab_user }}"
+        group: "{{ homelab_user }}"
+        mode: "0750"
+      loop: "{{ query('ansible.builtin.fileglob', services_src ~ '/*.sh') | sort }}"
+      loop_control:
+        label: "{{ item | basename }}"
+
+    - name: Copy the app definitions
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ services_dest }}/{{ item | dirname | basename }}/"
+        owner: "{{ homelab_user }}"
+        group: "{{ homelab_user }}"
+        mode: "0640"
+      loop: "{{ services_found.files | map(attribute='path') | sort }}"
+      loop_control:
+        label: "{{ item | dirname | basename }}"
+
+- name: Note how to install apps
+  ansible.builtin.set_fact:
+    homelab_notes: "{{ homelab_notes + ['Install apps (optional) with: ' ~ services_dest ~ '/install.sh'] }}"

@@ -1,0 +1,19 @@
+---
+# Copy to config.yml (ignored by Git) and keep only what you change.
+# All settings and their defaults: group_vars/all.yml
+
+# homelab_hostname: homelab
+# homelab_timezone: Europe/Berlin
+
+# Public keys allowed to log in. Until at least one key is installed, password
+# login stays on so you can't lock yourself out.
+# ssh_authorized_keys:
+#   - ssh-ed25519 AAAA... you@laptop
+
+# Wi-Fi. Leave out if the installer already connected it, or for Ethernet only.
+# wifi_ssid: MyNetwork
+# wifi_password: correct-horse-battery-staple
+# wifi_regulatory_domain: US
+
+# tailscale_enabled: false
+# tailscale_authkey: tskey-auth-...

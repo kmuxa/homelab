@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+# The first value sshd reads wins, so this file is named to load first.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+X11Forwarding no
+MaxAuthTries 3
+AllowUsers {{ (ssh_allow_users if ssh_allow_users | length > 0 else [homelab_user]) | join(' ') }}

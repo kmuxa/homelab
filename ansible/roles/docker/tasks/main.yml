@@ -1,0 +1,83 @@
+---
+- name: Check for Docker installed as a snap
+  ansible.builtin.command: snap list docker
+  register: docker_snap
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+  failed_when: false
+
+- name: Stop if Docker is installed as a snap
+  ansible.builtin.fail:
+    msg: >-
+      Docker is installed as a snap, which clashes with Docker's own packages.
+      Move your containers' data off it, then run: sudo snap remove --purge docker
+  when: docker_snap.rc == 0
+
+# From https://docs.docker.com/engine/install/ubuntu/ ("Uninstall old versions").
+- name: Remove packages that clash with Docker's own
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose, docker-compose-v2, docker-doc, podman-docker, containerd, runc]
+    state: absent
+
+- name: Create the Docker settings folder
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+# Written before installing, so the settings apply from the first start.
+- name: Write the Docker settings
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Add Docker's package repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: https://download.docker.com/linux/ubuntu
+    suites: ["{{ ansible_facts.distribution_release }}"]
+    components: [stable]
+    architectures: ["{{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}"]
+    signed_by: https://download.docker.com/linux/ubuntu/gpg
+  register: docker_repo
+
+- name: Explain what --check can't show
+  ansible.builtin.debug:
+    msg: "--check: Docker isn't installed yet, so its install and setup steps are skipped here. A real run installs it."
+  when: ansible_check_mode and 'docker-ce' not in ansible_facts.packages
+
+- name: Install Docker
+  ansible.builtin.apt:
+    name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+    state: present
+    install_recommends: false
+    update_cache: "{{ docker_repo is changed }}"
+  when: not ansible_check_mode or 'docker-ce' in ansible_facts.packages   # --check: not installed yet
+
+- name: Start Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+  when: not ansible_check_mode or 'docker-ce' in ansible_facts.packages   # --check: not installed yet
+
+- name: Apply changed Docker settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Allow Docker without sudo for {{ homelab_user }}
+  ansible.builtin.user:
+    name: "{{ homelab_user }}"
+    groups: docker
+    append: true
+  register: docker_group
+  when: not ansible_check_mode or 'docker-ce' in ansible_facts.packages   # --check: not installed yet
+
+- name: Note that a new login is needed
+  ansible.builtin.set_fact:
+    homelab_notes: >-
+      {{ homelab_notes + [homelab_user ~ ' was added to the docker group (which is root-equivalent).
+      Log out and back in before using docker without sudo.'] }}
+  when: docker_group is changed

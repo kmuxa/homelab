@@ -1,0 +1,19 @@
+services:
+  adguard-home:
+    image: adguard/adguardhome:latest   # no major-version tag is published
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"                            # web UI
+      - "${DNS_BIND_IP:?set by install.sh}:53:53/tcp"     # DNS: Tailscale or LAN address
+      - "${DNS_BIND_IP:?set by install.sh}:53:53/udp"
+    volumes:
+      - ./work:/opt/adguardhome/work
+      - ./conf:/opt/adguardhome/conf
+    networks: [homelab]
+    mem_limit: 256m
+    cpus: 1
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  homelab:
+    external: true

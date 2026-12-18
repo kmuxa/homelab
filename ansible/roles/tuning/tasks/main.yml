@@ -1,0 +1,145 @@
+---
+- name: Compressed swap in memory (zram)
+  when: zram_enabled | bool
+  block:
+    - name: Check the kernel has zram
+      ansible.builtin.command: modprobe zram
+      register: tuning_zram_first
+      changed_when: false
+      check_mode: false   # only reads, so safe to run in --check mode
+      failed_when: false
+
+    # Minimal and cloud kernels keep zram in the "extra" modules package.
+    # linux-image-extra-virtual keeps it installed for future kernels too.
+    - name: Install the extra kernel modules that contain zram
+      ansible.builtin.apt:
+        name:
+          - "linux-modules-extra-{{ ansible_facts.kernel }}"
+          - linux-image-extra-virtual
+        state: present
+      when: tuning_zram_first.rc != 0
+      failed_when: false
+
+    - name: Check again
+      ansible.builtin.command: modprobe zram
+      register: tuning_zram_module
+      changed_when: false
+      check_mode: false   # only reads, so safe to run in --check mode
+      failed_when: false
+
+    - name: Note that zram is not available
+      ansible.builtin.set_fact:
+        homelab_notes: "{{ homelab_notes + ['zram was skipped: kernel ' ~ ansible_facts.kernel ~ ' has no zram module.'] }}"
+      when: tuning_zram_module.rc != 0 and not ansible_check_mode
+
+    - name: Set up zram
+      when: tuning_zram_module.rc == 0 or ansible_check_mode
+      block:
+        - name: Install the zram generator
+          ansible.builtin.apt:
+            name: systemd-zram-generator
+            state: present
+            install_recommends: false
+
+        - name: Configure zram
+          ansible.builtin.copy:
+            dest: /etc/systemd/zram-generator.conf
+            mode: "0644"
+            content: |
+              # Managed by the home lab setup.
+              [zram0]
+              zram-size = {{ zram_size }}
+              compression-algorithm = zstd
+          register: tuning_zram
+
+        - name: Start zram
+          ansible.builtin.systemd_service:
+            name: systemd-zram-setup@zram0.service
+            state: "{{ 'restarted' if tuning_zram is changed else 'started' }}"
+            daemon_reload: true
+          when: not ansible_check_mode or 'systemd-zram-generator' in ansible_facts.packages   # --check: not installed yet
+
+- name: Create the journal settings folder
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Cap the size of the system journal
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/60-homelab.conf
+    mode: "0644"
+    content: |
+      # Managed by the home lab setup.
+      [Journal]
+      SystemMaxUse={{ journald_max_use }}
+  register: tuning_journald
+
+- name: Apply the journal settings
+  ansible.builtin.systemd_service:
+    name: systemd-journald
+    state: restarted
+  when: tuning_journald is changed
+
+- name: Remove snapd
+  when: remove_snapd | bool
+  block:
+    - name: List installed snaps
+      ansible.builtin.command: snap list
+      register: tuning_snaps
+      changed_when: false
+      check_mode: false   # only reads, so safe to run in --check mode
+      failed_when: false
+
+    # Base snaps (core*, bare, snapd) come with Ubuntu; anything else is yours.
+    - name: Find snaps you installed
+      ansible.builtin.set_fact:
+        tuning_user_snaps: >-
+          {{ tuning_snaps.stdout_lines[1:] | map('split') | map('first')
+             | reject('match', '^(core[0-9]*|bare|snapd)$') | list }}
+
+    - name: Remove snapd (not needed, as apps run in Docker)
+      ansible.builtin.apt:
+        name: snapd
+        state: absent
+        purge: true
+      when: tuning_snaps.rc == 0 and tuning_user_snaps | length == 0
+
+    - name: Note that snapd was kept
+      ansible.builtin.set_fact:
+        homelab_notes: "{{ homelab_notes + ['snapd was kept because these snaps are installed: ' ~ tuning_user_snaps | join(', ')] }}"
+      when: tuning_snaps.rc == 0 and tuning_user_snaps | length > 0
+
+- name: Find which of the optional services are installed
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'list-unit-files', '--no-legend', '--plain'] + disable_services }}"
+  register: tuning_units
+  changed_when: false
+  check_mode: false   # only reads, so safe to run in --check mode
+  failed_when: false   # exits 1 when none of them exist
+
+- name: Turn off services a home server doesn't need
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  # "static" units can't be disabled; they only run when something else starts them.
+  loop: "{{ tuning_units.stdout_lines | map('split') | rejectattr(1, 'equalto', 'static') | map('first') | list }}"
+
+- name: Turn off cloud-init on machines installed from an ISO
+  when: disable_cloud_init | bool
+  block:
+    - name: Ask cloud-init where it is running
+      ansible.builtin.command: cloud-id
+      register: tuning_cloud_id
+      changed_when: false
+      check_mode: false   # only reads, so safe to run in --check mode
+      failed_when: false
+
+    # "none" means no cloud: an ISO install. On cloud VMs, cloud-init is left alone.
+    - name: Turn off cloud-init (it only slows down boot here)
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud-init.disabled
+        content: ""
+        mode: "0644"
+      when: tuning_cloud_id.rc == 0 and tuning_cloud_id.stdout | trim == 'none'

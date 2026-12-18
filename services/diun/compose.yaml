@@ -1,0 +1,23 @@
+services:
+  diun:
+    image: crazymax/diun:4
+    command: serve
+    restart: unless-stopped
+    env_file:
+      - path: .env               # Telegram settings, written by install.sh
+        required: false
+    environment:
+      DIUN_WATCH_SCHEDULE: "0 9 * * *"        # daily at 09:00
+      DIUN_PROVIDERS_DOCKER: "true"
+      DIUN_PROVIDERS_DOCKER_WATCHBYDEFAULT: "true"
+    volumes:
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [homelab]
+    mem_limit: 128m
+    cpus: 0.5
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  homelab:
+    external: true

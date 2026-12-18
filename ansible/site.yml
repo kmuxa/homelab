@@ -1,0 +1,28 @@
+---
+# Sets up an Ubuntu Server machine as a home lab server.
+# Each role matches a section of docs/guide.md and has a tag of the same name,
+# so you can run part of it:  --tags docker   or skip part:  --skip-tags tailscale
+- name: Set up the home lab server
+  hosts: homelab
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Start the list of follow-up actions
+      ansible.builtin.set_fact:
+        homelab_notes: []
+        homelab_reboot_reasons: []
+      tags: [always]
+
+  roles:
+    - { role: preflight, tags: [always] }
+    - { role: base, tags: [base] }
+    - { role: network, tags: [network] }
+    - { role: power, tags: [power] }
+    - { role: ssh, tags: [ssh] }
+    - { role: firewall, tags: [firewall], when: firewall_enabled | bool }
+    - { role: tailscale, tags: [tailscale], when: tailscale_enabled | bool }
+    - { role: docker, tags: [docker], when: docker_enabled | bool }
+    - { role: tuning, tags: [tuning] }
+    - { role: services, tags: [services], when: install_services | bool }
+    - { role: status, tags: [always] }
