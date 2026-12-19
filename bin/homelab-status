@@ -8,6 +8,7 @@
 #       --json           print the results as JSON
 #       --no-color       plain text
 #       --sudo           ask for your password first, so every check can run
+#   -V, --version        print the home lab version and exit
 #   -h, --help           show this help
 #
 # Exit status: 0 = all good, 1 = warnings, 2 = problems.
@@ -22,9 +23,9 @@ declare -A TITLES=(
 )
 
 # ── Options ──────────────────────────────────────────────────────────────────
-QUIET=0 JSON=0 COLOR=1 ASK_SUDO=0
+QUIET=0 JSON=0 COLOR=1 ASK_SUDO=0 SHOW_VERSION=0
 WANTED=()
-usage() { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 while (($#)); do
   case $1 in
     -s | --section)
@@ -35,6 +36,7 @@ while (($#)); do
     --json) JSON=1 ;;
     --no-color) COLOR=0 ;;
     --sudo) ASK_SUDO=1 ;;
+    -V | --version) SHOW_VERSION=1 ;;
     -h | --help) usage; exit 0 ;;
     *) echo "homelab-status: unknown option '$1' (see --help)" >&2; exit 64 ;;
   esac
@@ -62,6 +64,26 @@ if [[ -z $HOMELAB_DIR ]]; then
   here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
   if [[ -d $here/services ]]; then HOMELAB_DIR=$here; else HOMELAB_DIR=$TARGET_HOME/homelab; fi
 fi
+
+# The version of the home lab checkout: the release in VERSION, then the commit,
+# e.g. "1.2.0 (4e4ecea)", or "1.2.0 (4e4ecea, modified)" with local edits.
+# The setup records the same string in /etc/homelab/last-run when it runs.
+homelab_version() {
+  local dir=$1 v rev
+  v=$(head -n1 "$dir/VERSION" 2>/dev/null | tr -d '[:space:]')
+  [[ -n $v ]] || v=unknown
+  # Read-only: no index refresh as root, and any owner of the checkout is fine.
+  rev=$(GIT_OPTIONAL_LOCKS=0 git -c safe.directory='*' -C "$dir" rev-parse --short=7 HEAD 2>/dev/null) || rev=""
+  if [[ -n $rev ]]; then
+    if [[ -n $(GIT_OPTIONAL_LOCKS=0 git -c safe.directory='*' -C "$dir" status --porcelain --untracked-files=no 2>/dev/null) ]]; then
+      rev+=", modified"
+    fi
+    v+=" ($rev)"
+  fi
+  printf '%s\n' "$v"
+}
+VERSION_NOW=$(homelab_version "$HOMELAB_DIR")
+if ((SHOW_VERSION)); then echo "$VERSION_NOW"; exit 0; fi
 
 if ((ASK_SUDO)) && ((EUID != 0)) && [[ -t 0 ]]; then sudo -v || true; fi
 if ((EUID == 0)); then
@@ -131,6 +153,7 @@ check_system() {
   else
     report fail "Operating system" "$pretty" "this setup is for Ubuntu Server 24.04 or 26.04 LTS"
   fi
+  report info "Home lab version" "$VERSION_NOW"
   report info "Hostname" "$(hostname)"
   report info "Kernel" "$(uname -r)"
   report info "Up" "$(uptime -p | sed 's/^up //'), since $(uptime -s)"
@@ -139,7 +162,10 @@ check_system() {
     local last version
     last=$(sed -n "s/^LAST_RUN='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/homelab/last-run)
     version=$(sed -n "s/^VERSION='\{0,1\}\([^']*\)'\{0,1\}$/\1/p" /etc/homelab/last-run)
-    report info "Last setup run" "$last (version $version)"
+    report info "Last setup run" "$last (version ${version:-unknown})"
+    if [[ $version != "$VERSION_NOW" ]]; then
+      report warn "Setup applied" "version ${version:-unknown}, but $HOMELAB_DIR is at $VERSION_NOW" "apply it: cd $HOMELAB_DIR && ./setup.sh"
+    fi
   else
     report info "Last setup run" "not recorded (fine if you set it up by hand)"
   fi
@@ -757,7 +783,7 @@ check_services() {
 # ── Main ─────────────────────────────────────────────────────────────────────
 main() {
   if ((!JSON)); then
-    printf '%sHome lab status: %s%s   %s%s%s\n' "$C_BOLD" "$(hostname)" "$C_OFF" "$C_DIM" "$(date '+%Y-%m-%d %H:%M %Z')" "$C_OFF"
+    printf '%sHome lab status: %s%s   %sversion %s   %s%s\n' "$C_BOLD" "$(hostname)" "$C_OFF" "$C_DIM" "$VERSION_NOW" "$(date '+%Y-%m-%d %H:%M %Z')" "$C_OFF"
     ((HAVE_ROOT)) || printf '%sSome checks need sudo and are skipped. For all of them: sudo homelab-status%s\n' "$C_DIM" "$C_OFF"
   fi
   local s
@@ -769,8 +795,8 @@ main() {
 
   if ((JSON)); then
     local IFS=,
-    printf '{"host":%s,"time":%s,"summary":{"ok":%d,"warnings":%d,"problems":%d},"checks":[%s]}\n' \
-      "$(json_str "$(hostname)")" "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" \
+    printf '{"host":%s,"version":%s,"time":%s,"summary":{"ok":%d,"warnings":%d,"problems":%d},"checks":[%s]}\n' \
+      "$(json_str "$(hostname)")" "$(json_str "$VERSION_NOW")" "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" \
       "$N_OK" "$N_WARN" "$N_FAIL" "${JSON_ITEMS[*]}"
   else
     printf '\n%sSummary:%s %s%d ok%s, %s%d warning(s)%s, %s%d problem(s)%s\n' "$C_BOLD" "$C_OFF" \

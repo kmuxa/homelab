@@ -75,7 +75,7 @@ main() {
 
   mkdir -p "$STATE_DIR"
   : >"$LOG"
-  printf '%sHome lab setup%s  %s(log: %s)%s\n' "$C_BOLD" "$C_OFF" "$C_DIM" "$LOG" "$C_OFF"
+  printf '%sHome lab setup %s%s  %s(log: %s)%s\n' "$C_BOLD" "$(head -n1 "$REPO/VERSION" 2>/dev/null || echo '')" "$C_OFF" "$C_DIM" "$LOG" "$C_OFF"
 
   check_machine
   prepare_ansible
