@@ -146,6 +146,9 @@ prepare() { # app: create folders, settings and secrets before first start
       mkdir -p "$d/data" "$d/socket" "$d/agent_data"
       set_env "$app" APP_URL "$( ((SERVE)) && echo "https://$DNS_NAME:8090" || echo "http://localhost:8090")"
       ;;
+    dozzle)
+      mkdir -p "$d/data"
+      ;;
     diun)
       mkdir -p "$d/data"
       if [[ -f $TELEGRAM ]]; then

@@ -92,6 +92,8 @@ After install, open its page, create your account, click **Add System**, choose 
 
 These read the Docker socket, which gives broad control of Docker. That's fine on a private network, but never expose them to the internet.
 
+Dozzle asks you to set up a login the first time you open it. Choose **Dozzle account** and create your user: anyone who can reach Dozzle can read every container's logs. Your login and settings are kept in `dozzle/data` (older installs didn't have it: run `./install.sh dozzle` to add it).
+
 ### Backrest
 
 It sees the whole `services` folder as `/userdata`. Back it up to *another* machine or a cloud storage provider. Exclude `backrest/cache` and `backrest/tmp`. Databases copied while running may not restore cleanly, so stop an app before taking a backup you'll rely on.
