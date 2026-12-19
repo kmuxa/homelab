@@ -157,7 +157,7 @@ installs its headless server. Per Orca's documentation (the example is untested)
   for the phone. Each paired device gets its own token, which you can revoke with `orca-ide pair revoke`.
 - **Bots are created in that app** (Bots in the sidebar, then New bot) and stay on the server, so
   they keep running when your laptop is closed. They use the Claude or Codex login on the server:
-  `acct NAME claude auth login`, so they follow the same [accounts](dev.md#3-accounts-git-github-claude-and-codex) as your agents.
+  `acct NAME claude auth login`, so they follow the same [accounts](dev.md#3-accounts) as your agents.
 - **Tailscale is the recommended way, not the only one.** Orca accepts connections from localhost,
   your LAN and Tailscale, and refuses public internet addresses unless you add `--allow-public`.
   Don't forward its port from your router, and don't use `--allow-public`.
