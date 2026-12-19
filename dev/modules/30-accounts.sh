@@ -49,8 +49,8 @@ wrap_gh() {
   local f m g
   f=$(login_file)
   # It must come after mise's block; move it to the end if mise's was re-added later.
-  m=$(grep -n '^# >>> homelab-dev mise >>>' "$f" 2>/dev/null | cut -d: -f1)
-  g=$(grep -n '^# >>> homelab-dev gh-account >>>' "$f" 2>/dev/null | cut -d: -f1)
+  m=$(grep -n '^# >>> homelab-dev mise >>>' "$f" 2>/dev/null | cut -d: -f1 || true)
+  g=$(grep -n '^# >>> homelab-dev gh-account >>>' "$f" 2>/dev/null | cut -d: -f1 || true)
   [[ -z $m || -z $g || $g -gt $m ]] || block_del "$f" gh-account
   block_set "$f" gh-account "export PATH=\"$DEV_DIR/wrap:\$PATH\""
   mkdir -p "$(dirname "$WRAP_CONF")"
@@ -111,8 +111,7 @@ EOF
     warn "$host doesn't know this key yet. Add it to the $name account:"
     hint "$(cat "$key.pub")"
     if [[ $host == github.com ]]; then
-      hint "on github.com: Settings > SSH and GPG keys > New SSH key, or after the gh login below:"
-      hint "acct $name gh ssh-key add $key.pub --title $(hostname)"
+      hint "on github.com: Settings > SSH and GPG keys > New SSH key, or with gh after the login below"
     fi
   fi
 }
@@ -124,7 +123,8 @@ print_logins() {
     name=${entry%%|*}
     cat <<MSG
   $name:
-    acct $name gh auth login --git-protocol ssh --skip-ssh-key
+    acct $name gh auth login --git-protocol ssh --skip-ssh-key --scopes admin:public_key
+    acct $name gh ssh-key add ~/.ssh/id_ed25519_$name.pub --title $(hostname)
     acct $name claude auth login
     acct $name codex login --device-auth
 MSG

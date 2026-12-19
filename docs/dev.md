@@ -140,11 +140,20 @@ To add one later, edit that file and run `dev/setup.sh accounts` again. For each
 to open on your phone or computer:
 
 ```bash
-acct personal gh auth login --git-protocol ssh --skip-ssh-key
+acct personal gh auth login --git-protocol ssh --skip-ssh-key --scopes admin:public_key
 acct personal gh ssh-key add ~/.ssh/id_ed25519_personal.pub --title homelab
 acct personal claude auth login
 acct personal codex login --device-auth
 ```
+
+`admin:public_key` lets `gh ssh-key add` upload the key. The server has no
+browser or keyring: open the printed link on your phone or computer, and gh
+keeps its login in `~/.config/gh-NAME/hosts.yml`, readable only by you (the
+same way Claude and Codex keep theirs). On github.com gh gets a short-lived
+token and renews it by itself whenever it runs, so there is nothing to refresh
+by hand. Only if renewing fails (after a long time unused, or a revoked app)
+does gh say *the token has expired*: run the login again. `dev-doctor` checks
+each account's login.
 
 `acct NAME COMMAND` runs a command with that account's Claude, Codex and gh
 logins. `acct NAME` alone opens a shell as NAME, and `acct` lists accounts and
@@ -512,6 +521,8 @@ the phone, KVM, the Mac, memory and disk, and prints a fix for each problem.
 | An agent says `go`/`java`/`node` not found, but your shell finds it | Open a new SSH session (setup changed `~/.profile`), then `t3 service restart` |
 | `Permission denied (publickey)` on push | That account's key isn't on its git host: `acct NAME gh ssh-key add ~/.ssh/id_ed25519_NAME.pub` |
 | `Author identity unknown` | The repo is outside `~/code/NAME/`: move it there |
+| gh: *the token has expired* | Its renewal was refused (unused for long, or revoked): `acct NAME gh auth login --git-protocol ssh --skip-ssh-key` |
+| `gh ssh-key add`: missing scope | `acct NAME gh auth refresh -h github.com -s admin:public_key`, then add the key again |
 | `gh` uses the wrong account | The repository must be cloned below `~/code/NAME/` (T3 worktrees of it are fine); check with `acct` and `gh auth status`. `dev-doctor` says if agents miss the `gh` wrapper |
 | No alerts on the phone | Needs T3 Connect on both the server and the phone, and "Publish agent activity" on. Don't force-stop the app. |
 | T3 stops after you log out | `sudo loginctl enable-linger $USER` |

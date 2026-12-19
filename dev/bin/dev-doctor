@@ -113,6 +113,17 @@ for e in "${ACCOUNTS[@]}"; do
   else
     bad "$name: $host doesn't accept $key.pub" "add it to the $name account on $host (acct $name gh ssh-key add $key.pub)"
   fi
+  if [[ $host == github.com ]] && command -v gh >/dev/null; then
+    ghdir=$HOME/.config/gh-$name
+    if GH_CONFIG_DIR=$ghdir gh auth status --hostname github.com >/dev/null 2>&1; then
+      ok "$name: gh logged in"
+    else
+      warn "$name: gh not logged in, or its token expired" "acct $name gh auth login --git-protocol ssh --skip-ssh-key --scopes admin:public_key"
+    fi
+    if [[ -f $ghdir/hosts.yml && $(stat -c %a "$ghdir/hosts.yml" 2>/dev/null) != 600 ]]; then
+      warn "$name: gh's token file can be read by others" "chmod 600 $ghdir/hosts.yml"
+    fi
+  fi
   if [[ -n $(ls -A "$HOME/.claude-$name" 2>/dev/null) ]]; then ok "$name: Claude login folder in use"; else
     warn "$name: Claude not logged in" "acct $name claude auth login"; fi
   if [[ -f $HOME/.codex_$name/auth.json ]]; then ok "$name: Codex logged in"; else
