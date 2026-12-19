@@ -90,14 +90,25 @@ sudo homelab-status            # everything
 homelab-status -q              # only warnings and problems
 homelab-status -s network      # one section
 homelab-status --json          # for scripts and monitoring
+homelab-status --version       # which version of the home lab this server runs
 ```
 
 It checks the system (release, updates, reboot needed, failed services), resources (memory, disks, swap, temperature, battery), network (each interface, routes, DNS, internet, Wi-Fi signal and power saving), power, security (SSH, firewall, listening ports, accounts), Tailscale, Docker and your apps. It only reads, never changes anything, and exits with `0` (all good), `1` (warnings) or `2` (problems).
+
+### Versions
+
+Each release has a number in [`VERSION`](VERSION), with what changed in [`CHANGELOG.md`](CHANGELOG.md).
+`homelab-status --version` prints it with the commit, such as `1.0.0 (4e4ecea)`, or
+`1.0.0 (4e4ecea, modified)` if a tracked file was edited. The status report shows it at the
+top (and as `version` in `--json`), and warns when `git pull` brought a version that
+`./setup.sh` has not applied yet. Releases are tagged `vX.Y.Z` on GitHub when `VERSION` changes
+on `main`.
 
 ## Layout
 
 ```
 setup.sh                 runs the automated setup on the server
+VERSION                  the release number (see CHANGELOG.md)
 bin/homelab-status       the status checker
 ansible/                 the playbook: one role per guide section
   site.yml               the order of the roles
