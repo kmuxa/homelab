@@ -94,6 +94,17 @@ It can't fetch from addresses on your home network, and it has no cache, so ever
 
 After install, open its page, create your account, click **Add System**, choose Docker, and set *Host / IP* to `/beszel_socket/beszel.sock`. Paste the key and token it shows into the installer's prompt (or run `./install.sh beszel` later), which starts the agent.
 
+**Sign in with Google** instead of a password:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create an OAuth client of type *Web application*. You can also add the redirect URL to the client Dragonfly already uses. Add `https://SERVER.TAILNET.ts.net:8090/api/oauth2-redirect` as an authorised redirect URI, using Beszel's own address.
+2. Open Beszel's admin page at `/_/` and log in. In *Settings*, turn off *Hide collection create and edit controls*. Edit the `users` collection: on its *Options* tab, turn on OAuth2, add Google with the client ID and secret, and save. Turn the setting you changed back on.
+3. Log out of Beszel and sign in with Google, using the Google account with the same email as your Beszel user. New users aren't created automatically, so only existing users can sign in.
+4. Once that works, turn password login off:
+   ```bash
+   echo "DISABLE_PASSWORD_AUTH=true" >> beszel/.env && ./install.sh --update beszel
+   ```
+   To turn it back on, set it to `false` and run the same update.
+
 ### Dozzle, Diun, Beszel's agent
 
 These read the Docker socket, which gives broad control of Docker. That's fine on a private network, but never expose them to the internet.

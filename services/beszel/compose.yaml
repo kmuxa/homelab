@@ -6,6 +6,8 @@ services:
     restart: unless-stopped
     environment:
       APP_URL: ${APP_URL:-http://localhost:8090}
+      # true once Google login works (docs/services.md, "Beszel: sign in with Google")
+      DISABLE_PASSWORD_AUTH: ${DISABLE_PASSWORD_AUTH:-false}
     ports: ["127.0.0.1:8090:8090"]
     volumes:
       - ./data:/beszel_data
