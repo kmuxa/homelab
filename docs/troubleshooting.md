@@ -13,6 +13,7 @@ Start with `sudo homelab-status`: most problems show up there, with a suggested 
 | `wifi_ssid is set, but this machine has no wireless interface` | Linux has no driver for the card, or it's turned off. Run `lspci -nnk \| grep -iA3 network` (or `lsusb` for USB adapters) and check the firmware settings. |
 | `SSH password login is still ON because … has no SSH key yet` | That's a safeguard. Copy your key (guide, step 5) or set `ssh_authorized_keys`, then run `./setup.sh --tags ssh`. |
 | `The new network configuration was rejected, so it was undone` | netplan didn't accept the settings. The error is just above that line. Check `wifi_ssid`, `wifi_password` and `wifi_interface`. |
+| `Setup applied: version …, but … is at …` | `git pull` brought a newer version that hasn't been applied. Run `./setup.sh` in the checkout. It also shows after you edit a tracked file (`modified`): run `./setup.sh` again to record it, or undo the edit. |
 | A step fails partway | Fix what the message says, then run `./setup.sh` again. Steps that are already done are skipped. Add `-v` for more detail. |
 
 ## SSH
@@ -66,4 +67,4 @@ sensors
 
 ## Getting help
 
-When asking for help, include the output of `sudo homelab-status --no-color` and the last lines of the newest log in `~/.local/state/homelab/`. Remove anything private first: addresses, names, keys.
+When asking for help, include the output of `sudo homelab-status --no-color` (its first line has the version) and the last lines of the newest log in `~/.local/state/homelab/`. Remove anything private first: addresses, names, keys.

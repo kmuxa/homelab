@@ -62,7 +62,10 @@ TARGET_USER=${HOMELAB_USER:-${SUDO_USER:-$(id -un)}}
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 if [[ -z $HOMELAB_DIR ]]; then
   here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
-  if [[ -d $here/services ]]; then HOMELAB_DIR=$here; else HOMELAB_DIR=$TARGET_HOME/homelab; fi
+  # Same order as the playbook: this checkout, else an older ~/homelab, else ~/apps/homelab.
+  if [[ -d $here/services ]]; then HOMELAB_DIR=$here
+  elif [[ -d $TARGET_HOME/homelab/services ]]; then HOMELAB_DIR=$TARGET_HOME/homelab
+  else HOMELAB_DIR=$TARGET_HOME/apps/homelab; fi
 fi
 
 # The version of the home lab checkout: the release in VERSION, then the commit,
