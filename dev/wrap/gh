@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# gh with the GitHub login of the account the current repository belongs to.
+# Under ~/code/NAME/, mise already picks NAME's login (GH_CONFIG_DIR, from
+# ~/code/NAME/mise.toml). T3 puts its worktrees elsewhere, so there gh would
+# have no login: this wrapper finds the repository's main checkout and, if
+# that is in ~/code/NAME/, uses NAME's login. A GH_CONFIG_DIR that is already
+# set (by mise, acct or you) always wins. Put on PATH by: dev/setup.sh accounts.
+here=$(dirname "$(readlink -f "$0")")
+
+if [[ -z ${GH_CONFIG_DIR:-} ]]; then
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+  if [[ $common == "$HOME/code/"*/* ]]; then
+    name=${common#"$HOME/code/"}
+    name=${name%%/*}
+    [[ ! -d $HOME/.config/gh-$name ]] || export GH_CONFIG_DIR=$HOME/.config/gh-$name
+  fi
+fi
+
+# The next gh on PATH: the mise shim, or gh's own folder in an activated shell.
+IFS=: read -ra dirs <<<"$PATH"
+real=""
+for d in "${dirs[@]}"; do
+  [[ -n $d && $(readlink -f "$d") != "$here" && -x $d/gh ]] || continue
+  [[ $(readlink -f "$d/gh") == "$(readlink -f "$0")" ]] && continue
+  real=$d/gh
+  break
+done
+[[ -n $real ]] || { echo "gh isn't installed (dev/setup.sh accounts)" >&2; exit 127; }
+exec "$real" "$@"

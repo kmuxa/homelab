@@ -118,14 +118,36 @@ update_modules() {
     run "$m" mod_update
     ((RC == 0)) || { bad "$m: update failed"; FAILED+=("$m"); }
   done
+  # Upgrades keep the old versions; delete the ones no config uses any more.
+  [[ ! -x $MISE ]] || "$MISE" prune --yes >/dev/null 2>&1 || true
   ((${#FAILED[@]} == 0)) || die "these failed to update: ${FAILED[*]}"
 }
 
+# Installed modules that need module $1.
+dependents() {
+  local d
+  for d in "${MOD_NAMES[@]}"; do
+    [[ " $(meta "$d" needs) " == *" $1 "* ]] && installed "$d" && echo "$d"
+  done
+  return 0
+}
+
 remove_modules() {
-  local m
-  for m in "$@"; do
+  local m i deps
+  local -a order=()
+  # Last in run order first, so the modules that need one are gone before it.
+  for ((i = ${#MOD_NAMES[@]} - 1; i >= 0; i--)); do
+    [[ " $* " == *" ${MOD_NAMES[$i]} "* ]] && order+=("${MOD_NAMES[$i]}")
+  done
+  for m in "${order[@]}"; do
     say "$m"
     if ! installed "$m"; then step "not installed"; continue; fi
+    deps=$(dependents "$m" | xargs)
+    if [[ -n $deps ]]; then
+      bad "kept: $deps need$([[ $deps == *' '* ]] || echo s) it. To remove all of them: --remove $m $deps"
+      FAILED+=("$m")
+      continue
+    fi
     if interactive && ! ask "Remove $m? (your projects, logins and settings are kept)" n; then step "kept"; continue; fi
     run "$m" mod_remove
     if ((RC == 0)); then ok "$m removed"; else bad "$m: removal failed"; FAILED+=("$m"); fi
@@ -247,7 +269,7 @@ preflight() {
   has git || die "git is missing: sudo apt install git (or from ~/homelab: ./setup.sh --tags dev -e dev_enabled=true)"
   mkdir -p "$CONF_DIR" "$STATE_DIR" "$BIN_DIR" "$CODE_DIR"
   case ":$PATH:" in *":$BIN_DIR:"*) ;; *) export PATH="$BIN_DIR:$PATH" ;; esac
-  link_bin dev-doctor >/dev/null
+  link_bin dev-doctor quiet dev-clean dev-pause dev-resume >/dev/null
 }
 
 main() {

@@ -4,11 +4,13 @@
 # needs: mise
 # size: ~350 MB
 
-# Gradle and Kotlin daemons are the biggest memory users on a small server:
-# cap them and let them exit when idle. Projects use their own Gradle wrapper,
-# so no global Gradle or Kotlin is installed.
+# Gradle daemons are the biggest memory users on a small server: cap them and
+# let them exit when idle. Every build that runs while the others are busy
+# starts its own daemon, so the cap is per build. Kotlin compiles inside the
+# Gradle daemon (in-process) instead of in a second daemon with its own heap.
+# Projects use their own Gradle wrapper, so no global Gradle or Kotlin is installed.
 gradle_settings() {
-  local xmx=$GRADLE_XMX mem
+  local xmx=$GRADLE_XMX mem workers
   if [[ -z $xmx ]]; then
     mem=$(mem_mb)
     xmx=$((mem / 4))
@@ -16,13 +18,17 @@ gradle_settings() {
     ((xmx > 4096)) && xmx=4096
     xmx="${xmx}m"
   fi
+  # Half the cores per build, so two builds (or a build and the agents) fit.
+  workers=$(($(nproc) / 2))
+  ((workers >= 1)) || workers=1
   mkdir -p "$HOME/.gradle"
   block_set "$HOME/.gradle/gradle.properties" jvm "$(cat <<EOF
 # Values here win over a project's own gradle.properties. Change GRADLE_XMX in
 # ~/.config/homelab-dev/dev.conf and run: dev/setup.sh jvm
-org.gradle.jvmargs=-Xmx$xmx -XX:+UseParallelGC -Dfile.encoding=UTF-8
-kotlin.daemon.jvmargs=-Xmx$xmx
-org.gradle.daemon.idletimeout=900000
+org.gradle.jvmargs=-Xmx$xmx -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC -Dfile.encoding=UTF-8
+kotlin.compiler.execution.strategy=in-process
+org.gradle.daemon.idletimeout=600000
+org.gradle.workers.max=$workers
 org.gradle.caching=true
 org.gradle.parallel=true
 # iOS targets can't build on Linux: skip them quietly (the Mac builds them).

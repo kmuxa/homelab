@@ -25,12 +25,16 @@ for t in mise claude codex opencode gh git java go node adb; do
   fi
 done
 
+if p=$(bash -lc 'command -v gh' 2>/dev/null) && [[ -n $p && $p != */dev/wrap/gh ]]; then
+  warn "agents' gh doesn't pick the account in T3 worktrees" "dev/setup.sh accounts, then t3 service restart"
+fi
+
 section "T3 Code"
 if command -v t3 >/dev/null || [[ -x $HOME/.local/bin/t3 ]]; then
   T3=$(command -v t3 || echo "$HOME/.local/bin/t3")
   if systemctl --user is-active --quiet t3code.service 2>/dev/null; then
     mem=$(systemctl --user show t3code.service -p MemoryCurrent --value 2>/dev/null)
-    if [[ $mem =~ ^[0-9]+$ ]]; then ok "service running ($((mem / 1048576)) MB RAM, agents included)"; else ok "service running"; fi
+    if [[ $mem =~ ^[0-9]+$ ]]; then ok "service running ($((mem / 1048576)) MB RAM, without agents in their own slice)"; else ok "service running"; fi
   else
     bad "service not running" "t3 service install   (or: t3 service restart; logs: journalctl --user -u t3code -n 50)"
   fi
@@ -44,6 +48,49 @@ if command -v t3 >/dev/null || [[ -x $HOME/.local/bin/t3 ]]; then
 else
   warn "not installed" "dev/setup.sh t3code"
 fi
+if [[ -n ${T3:-} ]] && systemctl --user is-active --quiet t3code.service 2>/dev/null; then
+  # Recent T3 runs agents in their own systemd slice, limited in memory, CPU and
+  # disk use so the server stays responsive. Check this server lets it.
+  uid=$(id -u)
+  ctl=$(cat "/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers" 2>/dev/null)
+  slice=$(systemctl --user list-units --all --no-legend 'app-t3code-agents*.slice' 2>/dev/null | awk '{print $1; exit}')
+  if [[ -n $slice ]]; then
+    max=$(systemctl --user show "$slice" -p MemoryMax --value 2>/dev/null)
+    if [[ $max =~ ^[0-9]+$ ]]; then ok "agents run in their own slice, memory capped at $((max / 1048576)) MB"; else ok "agents run in their own slice ($slice)"; fi
+  elif [[ -n $ctl && " $ctl " != *" memory "* ]]; then
+    warn "systemd doesn't hand the memory controller to your user, so T3 can't cap agents' memory" \
+      "sudo mkdir -p /etc/systemd/system/user@.service.d && printf '[Service]\\nDelegate=cpu memory pids io\\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf, then reboot"
+  else
+    ok "agent limits: set up by T3 when it first runs an agent (T3 0.1.17 or later; t3 update)"
+  fi
+  if awk '/^SwapTotal:/ {exit !($2 == 0)}' /proc/meminfo; then
+    warn "no swap: T3 can't slow agents down before the out-of-memory killer acts" "the base setup's zram adds it: ./setup.sh from ~/homelab"
+  fi
+  if grep -q 'Memory protection: off' <<<"$("$T3" service status 2>/dev/null)"; then
+    warn "T3 itself isn't protected from the out-of-memory killer" "t3 service protect"
+  fi
+fi
+
+section "Lead agent"
+if [[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/homelab-lead-check.timer ]]; then
+  if systemctl --user is-active --quiet homelab-lead-check.timer 2>/dev/null; then
+    res=$(systemctl --user show homelab-lead-check.service -p Result --value 2>/dev/null)
+    if [[ -z $res || $res == success ]]; then ok "lead-check wakes the lead when a thread needs it"; else
+      warn "lead-check's last run failed ($res)" "journalctl --user -u homelab-lead-check -n 20; lead-check --probe"; fi
+  else
+    warn "lead-check's timer is off" "systemctl --user enable --now homelab-lead-check.timer (or dev-resume)"
+  fi
+elif command -v lead-check >/dev/null; then
+  if out=$(lead-check --probe 2>&1); then
+    warn "lead-check works here but isn't scheduled" "dev/setup.sh lead"
+  else
+    ok "the lead runs on T3's scheduled heartbeat (lead-check can't here: ${out%%$'\n'*})"
+  fi
+else
+  ok "not set up (dev/setup.sh lead)"
+fi
+
+section "Network"
 if command -v tailscale >/dev/null && grep -q '"BackendState": *"Running"' <<<"$(tailscale status --json 2>/dev/null)"; then
   ok "Tailscale connected"
 else
@@ -104,10 +151,10 @@ fi
 section "Resources"
 read -r total avail < <(awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print int(t / 1024), int(a / 1024)}' /proc/meminfo)
 if ((avail > 1024)); then ok "memory: $avail MB free of $total MB"; else
-  warn "memory: only $avail MB free of $total MB" "stop idle emulators (avd stop) and Gradle daemons (./gradlew --stop)"; fi
+  warn "memory: only $avail MB free of $total MB" "dev-pause --builds (stops the emulator, redroid and Gradle daemons)"; fi
 free_gb=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc 0-9)
 if ((free_gb > 15)); then ok "disk: ${free_gb} GB free"; else
-  warn "disk: only ${free_gb} GB free" "mise prune; rm -rf ~/.gradle/caches/build-cache-*; docker system prune"; fi
+  warn "disk: only ${free_gb} GB free" "dev-clean (old build outputs, unused tool versions and images)"; fi
 
 ((QUIET)) || echo
 exit $RC

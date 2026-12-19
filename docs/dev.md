@@ -34,7 +34,7 @@ Labels are the same as in [the main guide](guide.md#how-to-read-this-guide):
 | Piece | Choice | Why |
 |---|---|---|
 | Phone app | [**T3 Code**](https://github.com/pingdotgg/t3code) (Android app on Google Play; the server part runs as a background service) | Chat-style threads, one git worktree per task, diffs, commit and pull requests from the phone. Runs the real Claude Code, Codex and opencode CLIs with your own subscriptions. Alerts when an agent finishes or needs you. |
-| Lead agent | A T3 thread with standing orders (`LEAD.md`), T3's MCP tools and a T3 scheduled heartbeat | Watches the other threads, nudges or answers them, opens PRs, and only pings you when it matters. No extra daemon. |
+| Lead agent | A T3 thread with standing orders (`LEAD.md`) and T3's MCP tools, woken by `lead-check` (a script on a systemd timer) only when a thread needs it | Watches the other threads, nudges or answers them, opens PRs, and only pings you when it matters. No extra daemon, and no usage while nothing happens. |
 | Agents | Claude Code, Codex, opencode | Several accounts each, picked per thread. |
 | Tool versions | [**mise**](https://mise.jdx.dev): Java, Go, Node, pnpm, gh, Codex… | One small binary. Everything goes in your home folder, each project pins its own versions in `mise.toml`, and agents see the same tools you do. |
 | Android | Your **own phone over Tailscale** (adb wireless debugging); optional headless emulator slimmed with [avdslim](https://github.com/kdbhalala/avdslim) | The phone costs the server nothing. The emulator needs KVM and 2–3 GB of RAM. |
@@ -93,12 +93,12 @@ dev-doctor
 | `./setup.sh --all` | every default module |
 | `./setup.sh --list` / `--status` | what exists / what's installed |
 | `./setup.sh --update [NAME…]` | update installed modules |
-| `./setup.sh --remove NAME…` | remove modules; your projects, logins and settings stay |
+| `./setup.sh --remove NAME…` | remove modules; your projects, logins and settings stay. A module that others still need is kept until those go too |
 
 | Module | Default | Gives you |
 |---|---|---|
 | `mise` | on | mise, with shims on the login PATH so agents find every tool |
-| `ai-clis` | on | Claude Code (native installer, updates itself), Codex, opencode |
+| `ai-clis` | on | Claude Code (native installer, updates itself), Codex, opencode (pick with `AI_CLIS`) |
 | `accounts` | on | git identities, SSH keys, `gh`, folders for each account's AI logins, `acct` |
 | `t3code` | on | T3 Code as a user service, phone pairing, T3 Connect |
 | `lead` | on | the lead agent's project and orders |
@@ -111,8 +111,8 @@ dev-doctor
 | `redroid` | off | Android in a container, for machines without KVM |
 
 Settings, all optional: copy [`dev/templates/dev.example.conf`](../dev/templates/dev.example.conf)
-to `~/.config/homelab-dev/dev.conf` to change versions, Gradle memory, the SDK path
-or the emulator.
+to `~/.config/homelab-dev/dev.conf` to change versions, which agents to install,
+Gradle memory, how many builds run at once, the SDK path or the emulator.
 
 ## 3. Accounts
 
@@ -130,7 +130,10 @@ To add one later, edit that file and run `dev/setup.sh accounts` again. For each
   key) and includes it for that folder (`includeIf "gitdir:…"`), so plain
   `git@github.com:…` URLs just work;
 - gives `gh` its own login per account: `~/code/NAME/mise.toml` sets `GH_CONFIG_DIR`,
-  and mise applies it whenever `gh` runs below that folder;
+  and mise applies it whenever `gh` runs below that folder. T3 keeps its
+  worktrees elsewhere, so a small `gh` wrapper ([`dev/wrap/gh`](../dev/wrap/gh))
+  looks up the repository's main checkout and uses its account's login there
+  too. A login you set yourself (`acct NAME gh …`) always wins;
 - makes empty login folders for Claude (`~/.claude-NAME`) and Codex (`~/.codex_NAME`).
 
 **▶ SERVER.** Then log in, once per account. Each command prints a link or code
@@ -203,12 +206,15 @@ The lead is a T3 thread whose job is managing the other threads, so you don't
 have to prompt each one. `dev/setup.sh lead` creates its project at
 `~/code/DEFAULT_ACCOUNT/_lead/`, which holds:
 
-- `LEAD.md`, its standing orders. **Edit them.** The defaults: on every heartbeat,
-  read each thread; push and open a PR for finished work; nudge stalled threads
-  (at most 3 times); answer questions that the docs already answer; escalate
-  decisions, permission prompts and anything about secrets, payments or deploys;
-  never merge, never push to main; at most 4 workers at once.
-- `CLAUDE.md` / `AGENTS.md`, which tell Claude Code and Codex to follow `LEAD.md`.
+- `LEAD.md`, its standing orders. **Edit them.** The defaults: when woken,
+  handle only the threads that changed; open a PR for finished work
+  (`lead-pr`); nudge failed or stalled threads (at most 3 times); answer
+  questions that the docs already answer; escalate decisions, permission
+  prompts and anything about secrets, payments or deploys; never merge, never
+  push to main; at most 4 workers at once. It keeps its counts and queued work
+  in `NOTES.md`, so a new lead thread picks up where the last one stopped.
+- `CLAUDE.md` (`@LEAD.md`) and `AGENTS.md` (a link to `LEAD.md`), so Claude Code,
+  Codex and opencode start with the orders already loaded.
 
 It also adds the folder to T3 as the project **Lead**. Nothing else is needed for
 the lead to reach the other threads: T3 gives every agent it runs its own tools
@@ -216,34 +222,63 @@ for that (`t3_thread_launch`, `t3_thread_read`, `t3_thread_send`,
 `t3_thread_wait`, and `delegate_task` for a linked Mac). A worker can't get more
 permissions than the thread that started it.
 
+**How the lead is woken.** `lead-check` looks at every T3 project's threads
+through T3's own command line (no AI involved) every 3 minutes, from a systemd
+user timer. Only when a thread has finished, failed, is waiting for an answer
+or an approval, or has made no progress for 20 minutes does it send the lead
+one short message listing those threads. Quiet hours cost no usage at all, and
+the lead reacts within minutes. It also says when the Mac is back while iOS
+work is queued.
+
+The setup checks that this server can do it: jq, a T3 with
+`thread list --json` and `thread send`, a running T3 that answers, and a
+systemd user manager. If one is missing it says which, and falls back to T3's
+scheduled heartbeat (below). `dev/setup.sh --update lead` checks again, for
+example after `t3 update`.
+
+| Command | What it does |
+|---|---|
+| `lead-check` | every open thread, one line each: status, last activity, project |
+| `lead-check --changes` | only what changed since the last check |
+| `lead-check --probe` | whether lead-check works with this server's T3, and if not why |
+| `lead-pr [FOLDER]` | push the branch and open its PR (or show the open one), with the GitHub login of the repository's account, also from a T3 worktree |
+
+Settings in dev.conf: `LEAD_CHECK_EVERY` (3min), `LEAD_STALL_MIN` (20),
+`LEAD_THREAD` (default: the newest open thread in the Lead project),
+`LEAD_PROJECTS` (T3 projects outside `~/code/NAME/`).
+
 **Finish it once (▶ PHONE):**
 
 1. Open the project **Lead** in T3 and start a thread (Claude or Codex,
-   Auto-accept edits).
-2. **Heartbeat:** add a scheduled task for the Lead project: every 15
-   minutes, in the project checkout, destination **One thread, continuing the
-   conversation**, prompt `Heartbeat: follow LEAD.md`. `LEAD.md` tells the lead
-   to reply in one line when nothing needs you, so quiet runs stay short.
+   Auto-accept edits). Pick a cheaper, faster model for it (Sonnet or Haiku, a
+   Codex mini): the lead only triages and delegates, so the strong model is
+   better spent on the workers. When its conversation gets long, start a new
+   thread there: lead-check always wakes the newest one.
+2. **Only if setup said lead-check can't run here:** add a scheduled task for
+   the Lead project: every 15 minutes, in the project checkout, destination
+   **One thread, continuing the conversation**, prompt `Heartbeat: follow
+   LEAD.md`.
 3. Protect your main branches on GitHub (Settings → Branches), so nothing
    reaches main without your merge.
 
 Then talk to the lead like a person, for example: *"In ~/code/work/shop, add
 Google sign-in (one worker) and fix the flaky checkout test (another). Run the
 tests, have a second worker review the sign-in diff, open PRs, and tell me when
-CI is green."* The lead starts the workers, checks on them every heartbeat, and
+CI is green."* The lead starts the workers, hears when each one needs it, and
 reports back.
 
 **Limits to know:**
 
-- The lead acts on heartbeats, not instantly.
-- T3 has no "thread is blocked" trigger, so a stuck thread is noticed on the
-  next heartbeat.
+- The lead hears about changes within `LEAD_CHECK_EVERY` (3 minutes), not
+  instantly: T3 has no hook to call on a change.
 - Permission prompts always come to you.
-- Each heartbeat costs a little usage: lengthen the interval for quiet periods.
-- Claude's own `/loop` expires after 30 days, so use the T3 scheduled task
-  instead.
-- Tested against T3 Code 0.1.16. T3 changes quickly, so if a menu name here
-  doesn't match, look for the same idea nearby.
+- Threads you settle or snooze in T3 are left alone.
+- Without lead-check (the heartbeat fallback), each heartbeat costs a little
+  usage: lengthen the interval for quiet periods. Claude's own `/loop` expires
+  after 30 days, so use T3's scheduled task.
+- Checked against T3 Code 0.1.17. T3 changes quickly, so if a menu name here
+  doesn't match, look for the same idea nearby; `lead-check --probe` and
+  `dev-doctor` tell you if the parts lead-check uses have changed.
 
 ## 6. Tools per project (mise)
 
@@ -272,9 +307,29 @@ Switching is automatic: change folder and the versions change, for you and for
 agents. Agents run through shims, which read the nearest `mise.toml`. Projects
 under `~/code` are trusted automatically. Anything else asks once (`mise trust`).
 
-Gradle and Kotlin daemons are capped at a quarter of RAM (1–4 GB) and exit
-after 15 idle minutes (`~/.gradle/gradle.properties`, `GRADLE_XMX` in dev.conf).
-Stop them at once with `./gradlew --stop`.
+Gradle daemons are capped at a quarter of RAM (1–4 GB), use half the CPU cores,
+and exit after 10 idle minutes. Kotlin compiles inside the Gradle daemon rather
+than in a second daemon with its own heap (`~/.gradle/gradle.properties`,
+`GRADLE_XMX` in dev.conf). Stop them at once with `./gradlew --stop`.
+
+**Tell agents how to build.** Copy
+[`dev/templates/AGENTS.md`](../dev/templates/AGENTS.md) to each project (plus a
+`CLAUDE.md` containing `@AGENTS.md`) and fill it in. Agents then use the project's
+commands at once, instead of exploring the build on every new worktree.
+
+### Saving memory, disk and usage
+
+| Command | What it does |
+|---|---|
+| `quiet CMD…` | Runs a build or test with short output: one line on success, the errors and the last lines on failure, the full log in a file (`quiet --last`). Agents use it so logs don't fill their context. Only `HEAVY_JOBS` run at once (1 below 8 GB of RAM, else 2); the rest wait, so parallel agents don't each start a 2–4 GB Gradle daemon. |
+| `dev-clean` | Deletes build outputs (`build/`, `.gradle/`, `node_modules/`…, only what git ignores) in checkouts and worktrees untouched for 3 days, plus tool versions and packages nothing uses. Shows the list and asks first. |
+| `dev-pause` · `dev-resume` | Stops T3 Code (with every agent and the lead), the emulator, redroid and the build daemons, without removing anything; `dev-resume` starts T3 again. `dev-pause --builds` leaves the agents running. |
+
+Only T3 Code runs all the time. The emulator and redroid run only when started,
+and every other module is files on disk. Recent T3 runs agents in their own
+systemd slice, with capped memory and low CPU and disk priority, so a heavy
+build slows down before the server or your other apps do (`dev-doctor` checks
+it works here).
 
 ## 7. Android: test on your phone
 
@@ -301,7 +356,8 @@ connection port. Daily use:
 phone status                          # reachable? (exit 0 yes)
 eval "$(phone env)" && ./gradlew installDebug
 phone shot                            # screenshot, for you or an agent
-phone ui                              # the screen's UI tree (XML): agents check layouts with it
+phone ui --brief                      # elements with text or a tap action, one per line (for agents)
+phone ui                              # the full UI tree as XML
 phone connect 41235                   # after Wireless debugging was toggled (new port)
 ```
 
@@ -324,7 +380,8 @@ the emulator, a Google APIs system image and avdslim. It then creates a slim
 virtual device and bakes a snapshot. `avd start` boots it headless and
 read-only, and it stops itself after 60 minutes (`avd start 120` for longer).
 `avd stop` stops it, `avd shot` takes a screenshot. Builds install with
-`./gradlew installDebug` as usual.
+`./gradlew installDebug` as usual. Starting it again replaces the earlier stop
+timer.
 
 **redroid (`dev/setup.sh redroid`):** set `dev_redroid: true` and run
 `./setup.sh --tags dev` first. Then
@@ -366,9 +423,9 @@ mac-build check              # exit 0 = reachable, 75 = Mac asleep or offline
 simulator doesn't need, and brings the screenshot back. You see it in the T3
 thread, so you check iOS from your Android phone.
 
-**When the Mac sleeps,** `mac-build` exits with 75. The lead agent treats that as
-"queued", tells you once, and retries on later heartbeats. Nothing on the server
-waits.
+**When the Mac sleeps,** `mac-build` exits with 75. The lead agent notes the
+work as queued in its `NOTES.md` and tells you once; lead-check wakes it when
+the Mac is reachable again. Nothing on the server waits.
 
 **With T3 on both machines** you can also link them. In T3 on both, turn on
 Settings → Labs → Linked environments. Then run `t3 pair --tailscale` on the Mac
@@ -446,20 +503,22 @@ agents:
 ## 12. Troubleshooting
 
 Start with `dev-doctor`: it checks what agents see on PATH, T3 and lingering,
-Tailscale, each account's key and logins, the phone, KVM, the Mac, memory and
-disk, and prints a fix for each problem.
+the limits T3 puts on agents (their own systemd slice with capped memory and
+CPU), the lead's lead-check timer, Tailscale, each account's key and logins,
+the phone, KVM, the Mac, memory and disk, and prints a fix for each problem.
 
 | Problem | Fix |
 |---|---|
 | An agent says `go`/`java`/`node` not found, but your shell finds it | Open a new SSH session (setup changed `~/.profile`), then `t3 service restart` |
 | `Permission denied (publickey)` on push | That account's key isn't on its git host: `acct NAME gh ssh-key add ~/.ssh/id_ed25519_NAME.pub` |
 | `Author identity unknown` | The repo is outside `~/code/NAME/`: move it there |
-| `gh` uses the wrong account | Run it below `~/code/NAME/`; check with `acct` and `gh auth status` |
+| `gh` uses the wrong account | The repository must be cloned below `~/code/NAME/` (T3 worktrees of it are fine); check with `acct` and `gh auth status`. `dev-doctor` says if agents miss the `gh` wrapper |
 | No alerts on the phone | Needs T3 Connect on both the server and the phone, and "Publish agent activity" on. Don't force-stop the app. |
 | T3 stops after you log out | `sudo loginctl enable-linger $USER` |
 | `phone status` says unreachable | On the phone: Tailscale on, Wi-Fi on, Wireless debugging on; then `phone connect NEWPORT` |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The app was signed with another key: `adb uninstall APP_ID` (this deletes its data) |
 | Gradle runs out of memory | Raise `GRADLE_XMX` in `~/.config/homelab-dev/dev.conf`, then `dev/setup.sh jvm` |
+| The lead isn't woken | `lead-check --probe` says why; `journalctl --user -u homelab-lead-check -n 20` shows the last runs |
 | `mac-build` exits 75 | The Mac is asleep, offline, or has Remote Login off. Try again later, or `dev/mac/setup.sh --keep-awake` |
 | Android modules refuse to install | The server is ARM: Google ships no Linux ARM build tools. Use an x86_64 server for Android |
 | Emulator module refuses | No `/dev/kvm`. Use your phone, or redroid |

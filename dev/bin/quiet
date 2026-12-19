@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Run a build or test with short output, for agents (and you): the full log goes
+# to a file, the screen gets one line on success, or the errors and the end of
+# the log on failure. Only HEAVY_JOBS of these run at once; the rest wait.
+#   quiet COMMAND...          e.g. quiet mise run test, quiet ./gradlew assembleDebug
+#   quiet --last              show the path of the latest log
+# Settings (~/.config/homelab-dev/dev.conf): HEAVY_JOBS (default 1 below 8 GB of
+# RAM, else 2). QUIET_NOLOCK=1 skips the waiting. Exit code: the command's.
+set -uo pipefail
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/dev.conf
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/homelab-dev
+LOGS=$STATE/logs
+HEAVY_JOBS=""
+# shellcheck disable=SC1090
+[[ ! -f $CONF ]] || . "$CONF"
+
+case ${1:-} in
+  "" | -h | --help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  --last) find "$LOGS" -name '*.log' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-; exit ;;
+esac
+
+mkdir -p "$LOGS"
+# Keep the newest 50 logs.
+find "$LOGS" -name '*.log' -printf '%T@ %p\n' | sort -rn | tail -n +51 | cut -d' ' -f2- | xargs -r -d '\n' rm -f
+project=$(basename "$(git rev-parse --show-toplevel 2>/dev/null || pwd)")
+log=$LOGS/$(date +%Y%m%d-%H%M%S)-$project-$$.log
+
+# Wait for a free slot, so parallel agents don't each start a 2-4 GB Gradle daemon.
+if [[ -z ${QUIET_NOLOCK:-} ]] && command -v flock >/dev/null; then
+  if [[ -z $HEAVY_JOBS ]]; then
+    HEAVY_JOBS=2
+    (($(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || echo 8192) < 7500)) && HEAVY_JOBS=1
+  fi
+  got=""
+  for ((i = 1; i <= HEAVY_JOBS; i++)); do
+    exec {fd}>"$STATE/heavy-$i.lock"
+    if flock -n "$fd"; then got=1; break; fi
+    exec {fd}>&-
+  done
+  if [[ -z $got ]]; then
+    echo "quiet: waiting for one of $HEAVY_JOBS build slots (others are building)" >&2
+    exec {fd}>"$STATE/heavy-1.lock"
+    flock "$fd"
+  fi
+fi
+
+start=$SECONDS
+# The command doesn't get the lock: a daemon it leaves behind must not keep the slot.
+if [[ -n ${fd:-} ]]; then "$@" >"$log" 2>&1 </dev/null {fd}>&-; else "$@" >"$log" 2>&1 </dev/null; fi
+rc=$?
+took=$((SECONDS - start))
+
+if ((rc == 0)); then
+  # Test counts, when the tool prints them, are worth the extra line.
+  summary=$(grep -aE '^(Tests? ?(run|:)|ok +[^ ]+ +[0-9.]+s$|BUILD SUCCESSFUL|[0-9]+ (passed|tests? completed))' "$log" | tail -3)
+  echo "OK ($took s): $*"
+  [[ -z $summary ]] || echo "$summary"
+  echo "log: $log"
+  exit 0
+fi
+
+echo "FAILED (exit $rc, $took s): $*"
+echo "--- errors ---"
+grep -anE '(^e: |error:|Error:|ERROR|FAILED|FAIL:|^--- FAIL|What went wrong|Exception|panic:|undefined:|Cannot find|not found)' "$log" \
+  | awk '!seen[substr($0, index($0, ":") + 1)]++' | head -40 | cut -c1-300
+echo "--- last 30 lines ---"
+tail -n 30 "$log" | cut -c1-300
+echo "full log: $log"
+exit "$rc"

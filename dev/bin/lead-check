@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# What your T3 threads are doing, without spending any AI usage. The lead agent's
+# timer runs it every few minutes and wakes the lead only when something changed.
+#   lead-check             one line per open thread, in every T3 project under ~/code
+#   lead-check --changes   only what changed since the last check, and remember it
+#   lead-check --wake      the same, then send the changes to the lead's thread
+#                          (what the timer runs; nothing is sent when nothing changed)
+#   lead-check --probe     can this server's T3 do all this? (exit 0 yes, with reasons if not)
+# A change is: a thread finished, failed or stopped; it waits for an answer or an
+# approval; it has made no progress for LEAD_STALL_MIN minutes (reported once);
+# or the Mac is back while the lead's NOTES.md has QUEUED ios work.
+# Settings (~/.config/homelab-dev/dev.conf): LEAD_STALL_MIN (20), LEAD_THREAD (the
+# thread to wake; default: the newest open thread in the Lead project) and
+# LEAD_PROJECTS (more project folders, for T3 projects outside ~/code/NAME/).
+set -uo pipefail
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/homelab-dev/lead
+LEAD_STALL_MIN=20 LEAD_THREAD="" LEAD_PROJECTS="" DEFAULT_ACCOUNT="" ACCOUNTS=()
+# shellcheck disable=SC1091
+[[ ! -f $CONF_DIR/dev.conf ]] || . "$CONF_DIR/dev.conf"
+# shellcheck disable=SC1091
+[[ ! -f $CONF_DIR/accounts.conf ]] || . "$CONF_DIR/accounts.conf"
+[[ -n $DEFAULT_ACCOUNT || ${#ACCOUNTS[@]} -eq 0 ]] || DEFAULT_ACCOUNT=${ACCOUNTS[0]%%|*}
+LEAD_DIR=$HOME/code/${DEFAULT_ACCOUNT:-_none}/_lead
+T3=$(command -v t3 || echo "$HOME/.local/bin/t3")
+ACTIVE=" preparing queued starting running waiting "
+
+MODE=list
+case ${1:-} in
+  "") ;;
+  --changes) MODE=changes ;;
+  --wake) MODE=wake ;;
+  --probe) MODE=probe ;;
+  -h | --help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "Unknown option $1 (lead-check --help)" >&2; exit 64 ;;
+esac
+
+# ── What this server can do ──────────────────────────────────────────────────
+probe() {
+  local ok=0
+  command -v jq >/dev/null || { echo "jq is missing: sudo apt install jq"; ok=1; }
+  if [[ ! -x $T3 ]]; then
+    echo "T3 Code isn't installed (dev/setup.sh t3code)"; return 1
+  fi
+  grep -q -- '--json' <<<"$("$T3" thread list --help 2>&1)" \
+    || { echo "this T3 ($("$T3" --version 2>/dev/null | head -1)) has no 'thread list --json': update it (t3 update)"; ok=1; }
+  "$T3" thread send --help >/dev/null 2>&1 \
+    || { echo "this T3 has no 'thread send': update it (t3 update)"; ok=1; }
+  ((ok == 0)) || return 1
+  [[ -d $LEAD_DIR ]] || { echo "no lead project at $LEAD_DIR (dev/setup.sh lead)"; return 1; }
+  "$T3" thread list --project "$LEAD_DIR" --json 2>/dev/null | jq -e 'type == "array"' >/dev/null \
+    || { echo "T3 doesn't answer for $LEAD_DIR: is it running (t3 service status) and the folder added as a project?"; return 1; }
+  return 0
+}
+if [[ $MODE == probe ]]; then
+  if out=$(probe); then echo "ok: lead-check works with this T3"; exit 0; fi
+  echo "$out"; exit 1
+fi
+command -v jq >/dev/null || { echo "lead-check needs jq: sudo apt install jq" >&2; exit 1; }
+[[ -x $T3 ]] || { echo "T3 Code isn't installed" >&2; exit 1; }
+# T3 stopped (dev-pause) or still starting: nothing to report, nothing to lose.
+systemctl --user is-active --quiet t3code.service 2>/dev/null || ! command -v systemctl >/dev/null || {
+  [[ $MODE == list ]] && echo "T3 Code isn't running (dev-resume or t3 service restart)"; exit 0; }
+
+# ── Read the threads ─────────────────────────────────────────────────────────
+mkdir -p "$STATE"
+# The projects to ask. Asking costs a t3 process each, so most runs ask only the
+# projects that had open threads last time, and every 5th run looks for new ones.
+all_projects() {
+  local d
+  for d in "$HOME"/code/*/*/; do [[ -e $d.git ]] && echo "${d%/}"; done
+  for d in $LEAD_PROJECTS; do [[ -d $d ]] && echo "$d"; done
+}
+runs=$(($(cat "$STATE/runs" 2>/dev/null || echo 0) + 1))
+echo "$runs" >"$STATE/runs"
+if [[ $MODE == list || ! -s $STATE/projects ]] || ((runs % 5 == 0)); then
+  mapfile -t PROJECTS < <(all_projects)
+else
+  mapfile -t PROJECTS < <({ cat "$STATE/projects"; echo "$LEAD_DIR"; } | sort -u)
+fi
+
+NOW=$(date +%s)
+CUR=$(mktemp); trap 'rm -f "$CUR"' EXIT
+# id, status (or needs-input), updated (epoch), project folder, title. Settled and snoozed
+# threads are ones you put away: they are left alone. Fields an older T3 lacks get defaults.
+ANSWERED=()   # projects T3 answered for; a folder that isn't a T3 project doesn't
+for p in ${PROJECTS[@]+"${PROJECTS[@]}"}; do
+  json=$("$T3" thread list --project "$p" --json 2>/dev/null) || continue
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || continue
+  ANSWERED+=("$p")
+  jq -r --arg proj "$p" '
+    if type == "array" then .[] else empty end
+    | select((.settled // false) == false and (.snoozed // false) == false)
+    | [ .threadId,
+        (if (.waitingForInput // false) then "needs-input" else (.status // "unknown") end),
+        ((.updatedAt // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0),
+        $proj,
+        ((.title // "") | gsub("[\t\n]"; " ") | .[0:80]) ] | @tsv' <<<"$json" >>"$CUR"
+done
+# Next time's short list: projects with open threads now, plus known ones T3
+# didn't answer for this time (asked again until it does).
+{
+  cut -f4 "$CUR"
+  [[ ! -f $STATE/projects ]] || printf '%s\n' ${ANSWERED[@]+"${ANSWERED[@]}"} | grep -vxF -f - "$STATE/projects"
+} | sort -u >"$STATE/projects.tmp"
+mv "$STATE/projects.tmp" "$STATE/projects"
+
+label() { local l=${1#"$HOME/code/"}; echo "${l#"$HOME/"}"; }
+ago() { local m=$(((NOW - $1) / 60)); if ((m < 60)); then echo "${m}m"; else echo "$((m / 60))h"; fi; }
+
+if [[ $MODE == list ]]; then
+  if [[ ! -s $CUR ]]; then echo "No open threads."; exit 0; fi
+  while IFS=$'\t' read -r id st up proj title; do
+    printf '%-12s %4s ago  %-22s %s  (%s)\n' "$st" "$(ago "$up")" "$(label "$proj")" "$title" "$id"
+  done < <(sort -t$'\t' -k3,3nr "$CUR")
+  exit 0
+fi
+
+# ── What changed ─────────────────────────────────────────────────────────────
+PREV=$STATE/threads.tsv
+FIRST=0; [[ -f $PREV ]] || FIRST=1
+# Projects T3 answered for on an earlier run.
+touch "$STATE/seen"
+KNOWN=" $(tr '\n' ' ' <"$STATE/seen") "
+printf '%s\n' ${ANSWERED[@]+"${ANSWERED[@]}"} | sort -u - "$STATE/seen" >"$STATE/seen.tmp"
+mv "$STATE/seen.tmp" "$STATE/seen"
+EVENTS=()
+NEXT=$(mktemp); trap 'rm -f "$CUR" "$NEXT"' EXIT
+while IFS=$'\t' read -r id st up proj title; do
+  [[ $proj == "$LEAD_DIR" ]] && continue   # the lead's own threads
+  pst="" pup="" pstall=""
+  IFS=$'\t' read -r _ pst pup pstall _ < <(grep -m1 "^$id	" "$PREV" 2>/dev/null) || true
+  stall=${pstall:-0}
+  what=""
+  if [[ $st == needs-input ]]; then
+    [[ $pst == needs-input ]] || what="waits for an answer or approval"
+  elif [[ $ACTIVE != *" $st "* && $st != idle ]]; then
+    # Finished, failed or stopped: report each new ending once.
+    [[ $pst == "$st" && $pup == "$up" ]] || what="$st"
+  elif [[ $ACTIVE == *" $st "* ]] && ((up > 0 && NOW - up >= LEAD_STALL_MIN * 60)); then
+    [[ $stall == "$up" ]] || { what="no progress for $(ago "$up")"; stall=$up; }
+  fi
+  # A project seen for the first time only takes stock, so its old threads don't all look new.
+  [[ $KNOWN == *" $proj "* ]] || what=""
+  [[ -z $what ]] || EVENTS+=("- $id \"$title\" ($(label "$proj")): $what")
+  printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$st" "$up" "$stall" "$proj" >>"$NEXT"
+done <"$CUR"
+# Threads in projects T3 didn't answer for this time keep their record.
+if [[ -f $PREV ]]; then
+  printf '%s\n' ${ANSWERED[@]+"${ANSWERED[@]}"} | awk -F'\t' 'NR == FNR {asked[$0] = 1; next} !($5 in asked)' - "$PREV" >>"$NEXT"
+fi
+mv "$NEXT" "$PREV"
+# The first run only takes stock: everything would look new.
+((FIRST)) && EVENTS=()
+
+# iOS work the lead queued while the Mac slept (QUEUED ios lines in its NOTES.md):
+# say once when the Mac is reachable again. The Mac is only asked while work waits.
+if grep -q '^QUEUED ios' "$LEAD_DIR/NOTES.md" 2>/dev/null && command -v mac-build >/dev/null; then
+  if mac-build check >/dev/null 2>&1; then
+    [[ -f $STATE/mac-up ]] || EVENTS+=("- the Mac is reachable again: run the QUEUED ios work in NOTES.md")
+    touch "$STATE/mac-up"
+  else
+    rm -f "$STATE/mac-up"
+  fi
+fi
+
+if [[ $MODE == changes ]]; then
+  if ((${#EVENTS[@]} == 0)); then echo "No changes."; else printf '%s\n' "${EVENTS[@]}"; fi
+  # Changes waiting for the lead are part of the answer too.
+  [[ ! -s $STATE/pending ]] || { echo "(not yet sent to the lead:)"; cat "$STATE/pending"; : >"$STATE/pending"; }
+  exit 0
+fi
+
+# ── Wake the lead ────────────────────────────────────────────────────────────
+((${#EVENTS[@]} == 0)) || printf '%s\n' "${EVENTS[@]}" >>"$STATE/pending"
+[[ -s $STATE/pending ]] || exit 0
+lead=$LEAD_THREAD
+lead_status=""
+if [[ -z $lead ]]; then
+  IFS=$'\t' read -r lead lead_status < <("$T3" thread list --project "$LEAD_DIR" --json 2>/dev/null \
+    | jq -r '[.[] | select((.settled // false) == false)] | first // empty | [.threadId, (.status // "")] | @tsv') || true
+fi
+if [[ -z $lead ]]; then
+  echo "lead-check: changes are waiting, but the Lead project has no open thread to send them to" >&2
+  exit 0
+fi
+# A busy lead gets them on a later run, all together, rather than one queued turn each.
+[[ $ACTIVE == *" $lead_status "* ]] && exit 0
+n=$(wc -l <"$STATE/pending")
+msg="lead-check: $n change(s) since you last looked. Act on these per LEAD.md, reading only these threads:
+$(tail -n 30 "$STATE/pending")"
+((n <= 30)) || msg+=$'\n'"(and $((n - 30)) older ones: run lead-check for the full list)"
+if "$T3" thread send "$lead" "$msg" >/dev/null 2>&1; then
+  : >"$STATE/pending"
+  echo "sent $n change(s) to the lead"
+else
+  echo "lead-check: couldn't send to the lead thread $lead; will retry" >&2
+fi

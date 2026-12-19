@@ -38,6 +38,27 @@ first_run() {
 
 key_of() { echo "$HOME/.ssh/id_ed25519_$1"; }
 
+WRAP_CONF=${XDG_CONFIG_HOME:-$HOME/.config}/mise/conf.d/homelab-dev-wrap.toml
+
+# gh in T3 worktrees (outside ~/code/NAME/) gets the repository's account too:
+# dev/wrap/gh goes ahead of mise's gh. Agents' login shells use mise shims,
+# which mise puts first, so this block comes after mise's (blocks are appended).
+# Your own terminals use full mise activation, which puts env._.path entries
+# ahead of its tools.
+wrap_gh() {
+  local f m g
+  f=$(login_file)
+  # It must come after mise's block; move it to the end if mise's was re-added later.
+  m=$(grep -n '^# >>> homelab-dev mise >>>' "$f" 2>/dev/null | cut -d: -f1)
+  g=$(grep -n '^# >>> homelab-dev gh-account >>>' "$f" 2>/dev/null | cut -d: -f1)
+  [[ -z $m || -z $g || $g -gt $m ]] || block_del "$f" gh-account
+  block_set "$f" gh-account "export PATH=\"$DEV_DIR/wrap:\$PATH\""
+  mkdir -p "$(dirname "$WRAP_CONF")"
+  local want
+  want=$(printf '# Managed by homelab dev/setup.sh accounts: gh picks the account in T3 worktrees.\n[env]\n_.path = ["%s/wrap"]\n' "$DEV_DIR")
+  [[ -f $WRAP_CONF && $(<"$WRAP_CONF") == "$want" ]] || { echo "$want" >"$WRAP_CONF"; ok "gh uses the repository's account in T3 worktrees too"; }
+}
+
 # 0 if the host accepts the account's key.
 key_works() { # name host
   local out
@@ -123,6 +144,7 @@ mod_install() {
   ((${#ACCOUNTS[@]})) || die "no accounts in $CONF_DIR/accounts.conf"
   mise_global gh@latest
   link_bin acct
+  wrap_gh
   # Outside ~/code/NAME there is no identity, so nothing gets committed as the wrong person.
   git config --global user.useConfigOnly true
   git config --global init.defaultBranch main
@@ -145,6 +167,8 @@ mod_remove() {
     git config --global --unset "includeIf.gitdir:$CODE_DIR/$name/.path" || true
   done
   unlink_bin acct
+  block_del "$(login_file)" gh-account
+  rm -f "$WRAP_CONF"
   mise_unglobal gh
   hint "kept: SSH keys, logins (~/.claude-*, ~/.codex_*, ~/.config/gh-*), ~/code and accounts.conf"
 }

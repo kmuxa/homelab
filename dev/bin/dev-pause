@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Pause the dev setup to give its memory and CPU back to the server, without
+# removing anything. dev-resume (or dev-pause --resume) starts it again.
+#   dev-pause            stop T3 Code (and every agent it runs), the emulator,
+#                        redroid and Gradle/Kotlin daemons; asks first, and
+#                        without a terminal keeps T3 running
+#   dev-pause --yes      don't ask (T3 still starts again at the next boot)
+#   dev-pause --builds   only stop the emulator, redroid and build daemons; agents keep running
+#   dev-pause --resume   start T3 Code again (the emulator and redroid stay off until needed)
+# The lead doesn't run while T3 is stopped (its lead-check timer pauses too).
+set -uo pipefail
+YES=0 MODE=pause
+for a in "$@"; do
+  case $a in
+    -y | --yes) YES=1 ;;
+    --builds) MODE=builds ;;
+    --resume) MODE=resume ;;
+    -h | --help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option $a (dev-pause --help)" >&2; exit 64 ;;
+  esac
+done
+export PATH="$HOME/.local/bin:$PATH"
+REDROID=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/redroid/compose.yaml
+
+t3_running() { systemctl --user is-active --quiet t3code.service 2>/dev/null; }
+LEAD_TIMER=homelab-lead-check.timer
+lead_timer() { [[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$LEAD_TIMER ]]; }
+
+if [[ $MODE == resume ]]; then
+  ! lead_timer || systemctl --user start "$LEAD_TIMER" 2>/dev/null || true
+  if t3_running; then echo "T3 Code is already running"; exit 0; fi
+  systemctl --user start t3code.service && echo "✓ T3 Code started (agents and the lead are back)"
+  exit
+fi
+
+if [[ $MODE == pause ]] && t3_running && ((!YES)); then
+  a=n
+  [[ ! -t 0 ]] || read -rp "Stop T3 Code? Agents working right now are stopped too. [y/N] " a
+  [[ $a == [yY]* ]] || { echo "Kept T3 running (--yes stops it too)."; MODE=builds; }
+fi
+
+if command -v avd >/dev/null && avd status >/dev/null 2>&1; then avd stop >/dev/null && echo "✓ emulator stopped"; fi
+if command -v docker >/dev/null && [[ $(docker inspect -f '{{.State.Running}}' redroid 2>/dev/null) == true ]]; then
+  docker compose -f "$REDROID" stop >/dev/null 2>&1 && echo "✓ redroid stopped"
+fi
+# Gradle and Kotlin daemons belong to whichever project started them; stop them all.
+n=$(pgrep -u "$USER" -fc 'GradleDaemon|KotlinCompileDaemon' 2>/dev/null || true)
+if ((${n:-0} > 0)); then
+  pkill -u "$USER" -f 'GradleDaemon|KotlinCompileDaemon' && echo "✓ $n Gradle/Kotlin daemon(s) stopped"
+fi
+if [[ $MODE == pause ]] && t3_running; then
+  systemctl --user stop t3code.service && echo "✓ T3 Code stopped (dev-resume to start it again)"
+  ! lead_timer || systemctl --user stop "$LEAD_TIMER" 2>/dev/null || true
+fi
+exit 0

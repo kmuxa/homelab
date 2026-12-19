@@ -19,6 +19,12 @@ MISE=$HOME/.local/bin/mise
 
 serial() { adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" {print $1; exit}'; }
 running() { [[ -n $(serial) ]]; }
+TIMER=avd-stop
+# Only the timer: when it fires, its service runs "avd stop", which must not stop itself.
+cancel_timer() {
+  systemctl --user stop "$TIMER.timer" >/dev/null 2>&1 || true
+  systemctl --user reset-failed "$TIMER.timer" "$TIMER.service" >/dev/null 2>&1 || true
+}
 
 case ${1:-status} in
   start)
@@ -33,10 +39,13 @@ case ${1:-status} in
       sleep 3
     done
     # Stop it later so a forgotten emulator doesn't hold 2-3 GB of RAM all day.
-    systemd-run --user --quiet --on-active="${mins}m" --unit="avd-stop-$$" "$0" stop >/dev/null 2>&1 || true
+    # One timer only: a timer left from an earlier start must not cut this one short.
+    cancel_timer
+    systemd-run --user --quiet --collect --on-active="${mins}m" --unit="$TIMER" "$0" stop >/dev/null 2>&1 || true
     echo "Ready: $(serial) (stops itself in $mins minutes)"
     ;;
   stop)
+    cancel_timer
     if ! running; then echo "Not running"; exit 0; fi
     "$MISE" exec -- avdslim stop >/dev/null 2>&1 || adb -s "$(serial)" emu kill >/dev/null 2>&1 || true
     echo "Stopped"

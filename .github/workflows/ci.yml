@@ -27,7 +27,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -x setup.sh bin/homelab-status services/*.sh
-          shellcheck -x -s bash dev/setup.sh dev/lib.sh dev/modules/*.sh dev/bin/* dev/mac/setup.sh
+          shellcheck -x -s bash dev/setup.sh dev/lib.sh dev/modules/*.sh dev/bin/* dev/wrap/* dev/mac/setup.sh
 
       - name: yamllint
         run: yamllint .

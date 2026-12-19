@@ -64,6 +64,8 @@ load_settings() {
   EMULATOR_NAME=${EMULATOR_NAME:-Slim}
   T3_CONNECT=${T3_CONNECT:-yes}
   GRADLE_XMX=${GRADLE_XMX:-}
+  AI_CLIS=${AI_CLIS:-claude codex opencode}
+  LEAD_CHECK_EVERY=${LEAD_CHECK_EVERY:-3min}
 }
 
 # Run mise by its full path: it may not be on PATH yet in this shell.

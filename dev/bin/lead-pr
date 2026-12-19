@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Push this branch and open its pull request, or show the one it already has.
+# One command for the lead (and you) instead of several improvised ones.
+#   lead-pr [FOLDER]     default: the current folder; prints the pull request's link
+# It refuses the main branch, uncommitted changes, and a branch with nothing new.
+# It uses the GitHub login of the account the repository belongs to (~/code/NAME/),
+# also from a T3 worktree, which lives outside ~/code by default.
+set -euo pipefail
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+die() { echo "lead-pr: $*" >&2; exit 1; }
+case ${1:-} in -h | --help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+[[ -z ${1:-} ]] || cd "$1"
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not in a git repository"
+command -v gh >/dev/null || die "gh is missing (dev/setup.sh accounts)"
+
+branch=$(git symbolic-ref --quiet --short HEAD) || die "not on a branch (detached HEAD)"
+base=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)
+base=${base#origin/}
+if [[ -z $base ]]; then
+  for b in main master; do git show-ref --quiet "refs/remotes/origin/$b" && { base=$b; break; }; done
+fi
+[[ -n $base ]] || die "can't tell the main branch (git remote set-head origin --auto)"
+[[ $branch != "$base" && $branch != main && $branch != master ]] || die "$branch is the main branch: work on a branch"
+[[ -z $(git status --porcelain) ]] || die "uncommitted changes: commit them first (git status)"
+ahead=$(git rev-list --count "origin/$base..HEAD")
+((ahead > 0)) || die "no commits beyond origin/$base: nothing to propose"
+
+# The account folder the repository's main checkout is in.
+common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+if [[ $common == "$HOME/code/"*/* ]]; then
+  name=${common#"$HOME/code/"}
+  name=${name%%/*}
+  [[ ! -d $HOME/.config/gh-$name ]] || export GH_CONFIG_DIR=$HOME/.config/gh-$name
+fi
+
+out=$(git push --quiet -u origin HEAD 2>&1) || { echo "$out" >&2; die "push failed (see above)"; }
+if url=$(gh pr view --json url,state -q 'select(.state == "OPEN") | .url' 2>/dev/null) && [[ -n $url ]]; then
+  echo "$url (already open; pushed $ahead commit(s))"
+else
+  gh pr create --fill --base "$base" --head "$branch"
+fi

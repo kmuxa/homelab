@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Free disk space taken by things that are rebuilt or downloaded again when needed.
+# Shows what it would delete and asks first.
+#   dev-clean              look, then ask
+#   dev-clean --yes        don't ask
+#   dev-clean --days N     only worktrees untouched for N days (default 3)
+# What it cleans:
+#   - build outputs (build/, .gradle/, .kotlin/, node_modules/, .next/) in git
+#     checkouts and worktrees under ~/code that haven't been touched for N days,
+#     and only folders git ignores (never your code or uncommitted work)
+#   - git's records of worktrees whose folder is already gone
+#   - tool versions mise no longer uses, pnpm's unused packages
+#   - Gradle daemon logs older than a week, untagged Docker images
+# Gradle's and Go's own caches clean themselves, so they are left alone.
+set -uo pipefail
+YES=0 DAYS=3
+while (($#)); do
+  case $1 in
+    -y | --yes) YES=1 ;;
+    --days) DAYS=${2:?--days needs a number}; shift ;;
+    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option $1 (dev-clean --help)" >&2; exit 64 ;;
+  esac
+  shift
+done
+[[ $DAYS =~ ^[0-9]+$ ]] || { echo "--days needs a number" >&2; exit 64; }
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then B=$'\e[1m' D=$'\e[2m' O=$'\e[0m'; else B="" D="" O=""; fi
+CODE=$HOME/code
+MISE=$HOME/.local/bin/mise
+export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+
+kb() { du -sk "$@" 2>/dev/null | awk '{s += $1} END {print s + 0}'; }
+human() { awk -v k="$1" 'BEGIN {if (k >= 1048576) printf "%.1f GB", k / 1048576; else if (k >= 1024) printf "%.0f MB", k / 1024; else printf "%d KB", k}'; }
+
+# ── Look ─────────────────────────────────────────────────────────────────────
+DIRS=()      # build output folders to delete
+REPOS=()     # main checkouts, for git worktree prune
+now=$(date +%s)
+while IFS= read -r gitdir; do
+  REPOS+=("$(dirname "$gitdir")")
+done < <(find "$CODE" -mindepth 3 -maxdepth 3 -name .git -type d 2>/dev/null)
+
+for repo in ${REPOS[@]+"${REPOS[@]}"}; do
+  while IFS= read -r wt; do
+    [[ -d $wt ]] || continue
+    # Last touched: git updates the index on every commit, checkout and add.
+    idx="$(git -C "$wt" rev-parse --absolute-git-dir 2>/dev/null)/index"
+    [[ -f $idx ]] || continue
+    (((now - $(stat -c %Y "$idx")) / 86400 >= DAYS)) || continue
+    while IFS= read -r d; do
+      # Ignored by git, and holding no file git tracks (one added with --force).
+      git -C "$wt" check-ignore -q -- "$d" 2>/dev/null || continue
+      [[ -z $(git -C "$wt" ls-files -- "$d" 2>/dev/null | head -1) ]] && DIRS+=("$d")
+    done < <(find "$wt" -maxdepth 4 -name .git -prune -o -type d \
+      \( -name build -o -name .gradle -o -name .kotlin -o -name node_modules -o -name .next \) -prune -print 2>/dev/null)
+  done < <(git -C "$repo" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+done
+
+LOGS=()
+while IFS= read -r f; do LOGS+=("$f"); done < <(find "$HOME/.gradle/daemon" -name '*.log' -mtime +7 2>/dev/null)
+
+printf '%sdev-clean%s (worktrees untouched for %s days or more)\n\n' "$B" "$O" "$DAYS"
+total=0
+if ((${#DIRS[@]})); then
+  k=$(kb "${DIRS[@]}"); total=$((total + k))
+  printf '  build outputs: %s in %d folders\n' "$(human "$k")" "${#DIRS[@]}"
+  printf '%s' "$D"; printf '    %s\n' "${DIRS[@]}" | sed "s|$HOME|~|" | head -15
+  ((${#DIRS[@]} <= 15)) || echo "    … and $((${#DIRS[@]} - 15)) more"
+  printf '%s' "$O"
+else
+  echo "  build outputs: nothing old enough"
+fi
+if ((${#LOGS[@]})); then
+  k=$(kb "${LOGS[@]}"); total=$((total + k))
+  printf '  Gradle daemon logs: %s\n' "$(human "$k")"
+fi
+echo "  also: git worktree prune, mise prune, pnpm store prune, docker image prune (sizes shown as they run)"
+printf '\n  %sabout %s to free from the list above%s\n' "$B" "$(human "$total")" "$O"
+printf '  %sfor reference: ~/.gradle %s, Android SDK %s%s\n\n' "$D" \
+  "$(human "$(kb "$HOME/.gradle")")" "$(human "$(kb "${ANDROID_HOME:-$HOME/.local/share/android-sdk}")")" "$O"
+
+if ((!YES)); then
+  [[ -t 0 ]] || { echo "Nothing deleted (no terminal to ask; use --yes)."; exit 0; }
+  read -rp "Delete these? [y/N] " a
+  [[ $a == [yY]* ]] || { echo "Nothing deleted."; exit 0; }
+fi
+
+# ── Clean ────────────────────────────────────────────────────────────────────
+((${#DIRS[@]} == 0)) || { rm -rf -- "${DIRS[@]}"; echo "✓ build outputs deleted"; }
+((${#LOGS[@]} == 0)) || { rm -f -- "${LOGS[@]}"; echo "✓ Gradle daemon logs deleted"; }
+for repo in ${REPOS[@]+"${REPOS[@]}"}; do git -C "$repo" worktree prune 2>/dev/null; done
+((${#REPOS[@]} == 0)) || echo "✓ git worktree records pruned"
+[[ ! -x $MISE ]] || { "$MISE" prune --yes >/dev/null 2>&1 && echo "✓ mise: unused tool versions deleted"; }
+if command -v pnpm >/dev/null; then pnpm store prune >/dev/null 2>&1 && echo "✓ pnpm: unused packages deleted"; fi
+if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+  docker image prune -f 2>/dev/null | tail -1 | sed 's/^/✓ docker: untagged images: /'
+fi
+exit 0

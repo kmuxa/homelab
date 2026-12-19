@@ -5,14 +5,14 @@
 java = "temurin-21"   # the Gradle wrapper (./gradlew) brings its own Gradle and Kotlin
 
 [tasks.build]
-run = "./gradlew assembleDebug"
+run = "./gradlew --console=plain assembleDebug"
 
 [tasks.test]
-run = "./gradlew allTests testDebugUnitTest"   # allTests: KMP host targets
+run = "./gradlew --console=plain allTests testDebugUnitTest"   # allTests: KMP host targets
 
 [tasks.phone]
 description = "Install the debug build on your phone over Tailscale"
-run = "eval \"$(phone env)\" && ./gradlew installDebug"
+run = "eval \"$(phone env)\" && ./gradlew --console=plain installDebug"
 
 [tasks.ios]
 description = "Build and run in the Mac's iOS simulator, screenshot to build/mac/"

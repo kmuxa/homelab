@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Start the dev setup again after dev-pause (same as dev-pause --resume).
+exec "$(dirname "$(readlink -f "$0")")/dev-pause" --resume "$@"
