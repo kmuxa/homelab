@@ -26,8 +26,11 @@ jobs:
 
       - name: shellcheck
         run: |
-          shellcheck -x setup.sh bin/homelab-status services/*.sh
-          shellcheck -x -s bash dev/setup.sh dev/lib.sh dev/modules/*.sh dev/bin/* dev/wrap/* dev/mac/setup.sh
+          shellcheck -x setup.sh bin/homelab-status bin/homelab-move services/*.sh
+          shellcheck -x -s bash dev/setup.sh dev/lib.sh dev/modules/*.sh dev/bin/* dev/wrap/* dev/mac/setup.sh dev/check-home-paths.sh
+
+      - name: No new visible folders in the home folder
+        run: dev/check-home-paths.sh
 
       - name: yamllint
         run: yamllint .

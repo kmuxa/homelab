@@ -16,7 +16,7 @@ CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/phone.conf
 PHONE_HOST="" PHONE_PORT=""
 # shellcheck disable=SC1090
 [[ ! -f $CONF ]] || . "$CONF"
-command -v adb >/dev/null || { echo "adb not found: run ~/homelab/dev/setup.sh android-sdk, then open a new shell" >&2; exit 1; }
+command -v adb >/dev/null || { echo "adb not found: run $(dirname "$(readlink -f "$0")")/../setup.sh android-sdk, then open a new shell" >&2; exit 1; }
 
 save() { mkdir -p "$(dirname "$CONF")"; printf 'PHONE_HOST=%q\nPHONE_PORT=%q\n' "$PHONE_HOST" "$PHONE_PORT" >"$CONF"; }
 serial() { echo "$PHONE_HOST:$PHONE_PORT"; }

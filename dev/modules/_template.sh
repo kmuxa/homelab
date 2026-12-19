@@ -10,7 +10,13 @@
 # say/step/ok/warn/bad/hint, has, ask, arch, has_kvm, fetch, run_installer,
 # mise_global/mise_unglobal/mise_has, block_set/block_del, link_bin, and the
 # settings from ~/.config/homelab-dev/dev.conf. End each function with an
-# explicit "return 0" if its last line could be a false test.
+# explicit "return 0" if its last line could be a false test. A grep that may
+# find nothing, inside $(...), needs "|| true", or the module stops there.
+#
+# Files go in $CONF_DIR (settings), $DATA_DIR (tools, data), $STATE_DIR (logs,
+# state), ${XDG_CACHE_HOME:-$HOME/.cache} (downloads) or $CODE_DIR (projects),
+# never straight into the home folder; CI checks (dev/check-home-paths.sh). If a
+# tool defaults to a visible ~/something, point it elsewhere here (see 50-go.sh).
 #
 # desc: One line saying what it sets up
 # default: off

@@ -31,7 +31,7 @@ tailscale_up() { has tailscale && grep -q '"BackendState": *"Running"' <<<"$(tai
 mod_check() {
   if ! lingering; then
     bad "user services stop when you log out, so T3 would stop too"
-    hint "fix: sudo loginctl enable-linger $USER   (or run from ~/homelab: ./setup.sh --tags dev -e dev_enabled=true)"
+    hint "fix: sudo loginctl enable-linger $USER   (or run from ${DEV_DIR%/dev}: ./setup.sh --tags dev -e dev_enabled=true)"
     return 1
   fi
   return 0

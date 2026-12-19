@@ -88,7 +88,7 @@ tailscale_up() {
 }
 
 preflight() {
-  [[ $(uname -s) == Linux ]] || die "run this on the server, for example: ssh -t SERVER '~/homelab/services/install.sh'"
+  [[ $(uname -s) == Linux ]] || die "run this on the server, for example: ssh -t SERVER '~/apps/homelab/services/install.sh'"
   command -v docker >/dev/null || die "Docker is not installed (see docs/guide.md, section Docker)"
   docker info >/dev/null 2>&1 || die "can't reach Docker. Are you in the docker group? If you were just added, log out and back in."
   docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is missing: sudo apt install docker-compose-plugin"

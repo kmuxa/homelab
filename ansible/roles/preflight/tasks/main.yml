@@ -57,10 +57,24 @@
     database: passwd
     key: "{{ homelab_user }}"
 
+# Servers set up before ~/apps/homelab became the default keep ~/homelab until
+# moved (bin/homelab-move).
+- name: Look for a checkout in the old default place
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.getent_passwd[homelab_user][4] }}/homelab/.git"
+  register: preflight_old_checkout
+  when: homelab_dir | length == 0
+
+# Unset, the folder is: the checkout setup.sh runs from (on the server itself),
+# else an existing ~/homelab, else ~/apps/homelab.
 - name: Set the home lab folder
   ansible.builtin.set_fact:
     homelab_home: "{{ ansible_facts.getent_passwd[homelab_user][4] }}"
-    homelab_dir: "{{ homelab_dir if homelab_dir | length > 0 else ansible_facts.getent_passwd[homelab_user][4] ~ '/homelab' }}"
+    homelab_dir: >-
+      {{ homelab_dir if homelab_dir | length > 0
+         else ((playbook_dir ~ '/..') | realpath) if inventory_hostname == 'localhost'
+         else ansible_facts.getent_passwd[homelab_user][4] ~ '/homelab' if preflight_old_checkout.stat.exists
+         else ansible_facts.getent_passwd[homelab_user][4] ~ '/apps/homelab' }}
 
 - name: Refuse to set up root as the home lab user
   ansible.builtin.assert:

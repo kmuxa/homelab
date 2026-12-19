@@ -40,7 +40,7 @@ Every setting, with its default and an explanation, is in [`ansible/group_vars/a
 1. Install Ubuntu Server and log in with an SSH key: [guide steps 1–5](docs/guide.md#1-what-you-need).
 2. On the server:
    ```bash
-   git clone https://github.com/kmuxa/homelab.git ~/homelab && cd ~/homelab
+   git clone https://github.com/kmuxa/homelab.git ~/apps/homelab && cd ~/apps/homelab
    cp ansible/config.example.yml ansible/config.yml   # optional: change settings
    ./setup.sh
    ```
@@ -48,7 +48,7 @@ Every setting, with its default and an explanation, is in [`ansible/group_vars/a
    ```bash
    sudo homelab-status
    ```
-4. Optional: install some apps with `~/homelab/services/install.sh`.
+4. Optional: install some apps with `~/apps/homelab/services/install.sh`.
 5. Optional: set it up for software development: [docs/dev.md](docs/dev.md).
 
 To preview the changes first, run `./setup.sh --check`. To run only some parts, use `./setup.sh --tags docker`. To skip some, use `./setup.sh --skip-tags tailscale`. If you'd rather run Ansible from your own computer over SSH, see [guide step 6](docs/guide.md#6-automated-setup).
@@ -60,12 +60,15 @@ Your settings and app data are never in Git, so updating keeps them: `ansible/co
 `.env` and data folders.
 
 ```bash
-cd ~/homelab && git pull
+cd ~/apps/homelab && git pull
 ./setup.sh                      # apply any server changes; safe to run again (--check to preview)
 services/install.sh --update    # newer app images, restart, check each app comes back
 ```
 
-`~/homelab` on the server is always a Git checkout, even if you ran the setup from your computer:
+Set up before the checkout moved to `~/apps/homelab`? Yours is at `~/homelab` and keeps working
+there; to move it, see [Where things live](docs/guide.md#where-things-live-and-moving-the-checkout).
+
+`~/apps/homelab` on the server is always a Git checkout, even if you ran the setup from your computer:
 the playbook clones the repository there, and on later runs fast-forwards it (it never overwrites
 edits you made on the server). If you set it up from your computer with an older version, which
 copied only `services/`, run the playbook from your computer once more and it turns that folder

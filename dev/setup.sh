@@ -7,6 +7,7 @@
 #   ./setup.sh --status           show the state of each installed module
 #   ./setup.sh --update [NAME...] update installed modules (default: all of them)
 #   ./setup.sh --remove NAME...   remove modules (your projects and logins are kept)
+#   ./setup.sh --repair           point commands and settings at this checkout (after a move)
 # Safe to run again. Modules live in dev/modules/; add your own in
 # dev/modules.local/ (see dev/modules/_template.sh). Settings:
 # ~/.config/homelab-dev/dev.conf and accounts.conf (see dev/templates/).
@@ -274,11 +275,34 @@ menu() {
 preflight() {
   [[ $(uname -s) == Linux ]] || die "run this on the server. For the Mac, use dev/mac/setup.sh"
   ((EUID != 0)) || die "run this as your normal user, not root: it installs into your home folder"
-  has curl || die "curl is missing: sudo apt install curl (or from ~/homelab: ./setup.sh --tags dev -e dev_enabled=true)"
-  has git || die "git is missing: sudo apt install git (or from ~/homelab: ./setup.sh --tags dev -e dev_enabled=true)"
+  has curl || die "curl is missing: sudo apt install curl (or from ${DEV_DIR%/dev}: ./setup.sh --tags dev -e dev_enabled=true)"
+  has git || die "git is missing: sudo apt install git (or from ${DEV_DIR%/dev}: ./setup.sh --tags dev -e dev_enabled=true)"
   mkdir -p "$CONF_DIR" "$STATE_DIR" "$BIN_DIR" "$CODE_DIR"
   case ":$PATH:" in *":$BIN_DIR:"*) ;; *) export PATH="$BIN_DIR:$PATH" ;; esac
   link_bin dev-doctor quiet dev-clean dev-pause dev-resume >/dev/null
+  relink_moved
+}
+
+# Commands linked from another copy of dev/bin (the checkout was moved): link
+# them to this one. Links you made yourself to other places are left alone.
+relink_moved() {
+  local link target name
+  for link in "$BIN_DIR"/*; do
+    [[ -L $link ]] || continue
+    target=$(readlink "$link")
+    name=$(basename "$link")
+    [[ $target == */dev/bin/"$name" && $target != "$DEV_DIR/bin/$name" && -e $DEV_DIR/bin/$name ]] || continue
+    ln -sfn "$DEV_DIR/bin/$name" "$link"
+    ok "command $name now comes from $DEV_DIR"
+  done
+}
+
+repair() {
+  if installed accounts; then
+    run accounts wrap_gh
+    ((RC == 0)) || die "couldn't repoint the gh wrapper; fix the message above, then run: $DEV_DIR/setup.sh --repair"
+  fi
+  ok "the dev setup uses $DEV_DIR"
 }
 
 main() {
@@ -291,7 +315,8 @@ main() {
       --status) action=status ;;
       --update) action=update ;;
       --remove) action=remove ;;
-      -h | --help) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
+      --repair) action=repair ;;
+      -h | --help) sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; return 0 ;;
       -*) die "unknown option $a (see --help)" ;;
       *) args+=("$a") ;;
     esac
@@ -302,6 +327,7 @@ main() {
   for a in "${MOD_NAMES[@]}"; do [[ $(meta "$a" default) == on ]] && defaults+=("$a"); done
   case $action in
     list) list_modules ;;
+    repair) repair ;;
     status) status_modules ;;
     all) install_modules "${defaults[@]}" ;;
     update)

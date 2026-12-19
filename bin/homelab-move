@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Move this home lab checkout (apps, their data and settings included) to a new
+# folder, and point everything that uses it at the new place.
+#   bin/homelab-move NEW_FOLDER    e.g. ~/homelab/bin/homelab-move ~/apps/homelab
+# Run it on the server as your normal user, from the checkout being moved. It:
+#   1. stops the containers that use the folder (your apps, and others that
+#      mount it, such as Dragonfly); AdGuard's DNS is down for that minute
+#   2. moves the folder (same disk only: it is renamed, not copied)
+#   3. records the new place: homelab_dir in ansible/config.yml, and
+#      /etc/homelab/homelab.conf (asks for sudo)
+#   4. rewrites the old path in the .env files of other Compose projects that
+#      used it (Dragonfly's deploy/homelab/.env, for example)
+#   5. repairs the dev setup's commands and gh wrapper, if it is installed
+#   6. starts the containers again from the new place
+# If it stops partway, fix what it says and run the same command again (from
+# the new folder once step 2 is done): it picks up where it stopped.
+set -uo pipefail
+STATE_FILE=${XDG_STATE_HOME:-$HOME/.local/state}/homelab/move
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' B=$'\e[1m' O=$'\e[0m'; else G="" Y="" R="" B="" O=""; fi
+ok() { printf '  %s✓%s %s\n' "$G" "$O" "$*"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$O" "$*"; }
+step() { printf '\n%s%s%s\n' "$B" "$*" "$O"; }
+die() {
+  printf '%sError:%s %s\n' "$R" "$O" "$1" >&2
+  printf 'Fix that, then run again: %s %s\n' "${RESUME_CMD:-$0}" "${NEW:-NEW_FOLDER}" >&2
+  exit 1
+}
+
+case ${1:-} in "" | -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
+((EUID != 0)) || die "run this as your normal user, not root"
+HERE=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+NEW=$(realpath -m "$1")
+OLD=$HERE
+# Resuming after the move: this script now runs from the new folder.
+if [[ $HERE == "$NEW" && -f $STATE_FILE ]]; then
+  OLD=$(sed -n 's/^OLD=//p' "$STATE_FILE")
+fi
+RESUME_CMD=$OLD/bin/homelab-move
+[[ $OLD == "$NEW" ]] && RESUME_CMD=$NEW/bin/homelab-move
+[[ -e $OLD/.git || -e $NEW/.git ]] || die "$OLD is not a home lab checkout"
+
+# ── 1. Stop what uses the folder ─────────────────────────────────────────────
+mkdir -p "$(dirname "$STATE_FILE")"
+if [[ $OLD != "$NEW" && -d $OLD ]]; then
+  [[ ! -e $NEW ]] || die "$NEW already exists: pick a folder that doesn't exist yet"
+  [[ $NEW != "$OLD"/* ]] || die "$NEW is inside $OLD"
+  mkdir -p "$(dirname "$NEW")" || die "can't create $(dirname "$NEW")"
+  [[ $(stat -c %d "$OLD") == $(stat -c %d "$(dirname "$NEW")") ]] \
+    || die "$NEW is on another disk; this only moves within one disk (app data belongs to other users and can't be copied)"
+  step "1. Stopping the containers that use $OLD"
+  ids=""
+  if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
+    for id in $(docker ps -q); do
+      while read -r src; do
+        [[ $src == "$OLD" || $src == "$OLD"/* ]] && { ids+="$id "; break; }
+      done < <(docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' "$id")
+    done
+  fi
+  # Remember the Compose projects (folder and name) to start them again later.
+  : >"$STATE_FILE.projects"
+  for id in $ids; do
+    docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$id"
+  done | sort -u >"$STATE_FILE.projects"
+  if grep -q '^|' "$STATE_FILE.projects"; then
+    warn "some containers using the folder weren't started by Docker Compose: recreate them yourself afterwards with the new path"
+  fi
+  printf 'OLD=%s\nNEW=%s\n' "$OLD" "$NEW" >"$STATE_FILE"
+  if [[ -n $ids ]]; then
+    # shellcheck disable=SC2086  # a list of ids
+    docker stop $ids >/dev/null || die "couldn't stop the containers"
+    ok "stopped $(wc -w <<<"$ids") container(s)"
+  else
+    ok "none running"
+  fi
+
+  # ── 2. Move ────────────────────────────────────────────────────────────────
+  step "2. Moving $OLD to $NEW"
+  mv "$OLD" "$NEW" || die "the move failed; nothing was changed (start the apps again with: docker start $ids)"
+  RESUME_CMD=$NEW/bin/homelab-move
+  ok "moved"
+elif [[ $OLD == "$NEW" && ! -f $STATE_FILE ]]; then
+  echo "This checkout is already at $NEW."; exit 0
+else
+  ok "already moved to $NEW; continuing"
+fi
+
+# ── 3. Record the new place ──────────────────────────────────────────────────
+step "3. Recording the new place"
+cfg=$NEW/ansible/config.yml
+if [[ -f $cfg ]] && grep -q '^homelab_dir:' "$cfg"; then
+  sed -i "s|^homelab_dir:.*|homelab_dir: \"$NEW\"|" "$cfg"
+else
+  printf 'homelab_dir: "%s"\n' "$NEW" >>"$cfg"
+fi
+ok "homelab_dir in ansible/config.yml"
+if [[ -f /etc/homelab/homelab.conf ]] && ! grep -qx "HOMELAB_DIR=$(printf %q "$NEW")" /etc/homelab/homelab.conf; then
+  sudo sed -i "s|^HOMELAB_DIR=.*|HOMELAB_DIR=$(printf %q "$NEW")|" /etc/homelab/homelab.conf \
+    || die "couldn't update /etc/homelab/homelab.conf (sudo)"
+fi
+ok "/etc/homelab/homelab.conf (homelab-status)"
+
+# ── 4. Other projects' settings ──────────────────────────────────────────────
+step "4. Pointing other Compose projects at the new place"
+n=0
+while IFS='|' read -r dir _; do
+  [[ -n $dir && $dir != "$OLD"/* && $dir != "$NEW"/* ]] || continue
+  env=$dir/.env
+  if [[ -f $env ]] && grep -qF "$OLD" "$env"; then
+    sed -i "s|$OLD/|$NEW/|g; s|$OLD\$|$NEW|; s|$OLD\"|$NEW\"|g; s|$OLD'|$NEW'|g" "$env" && { ok "updated $env"; n=$((n + 1)); }
+  fi
+done <"$STATE_FILE.projects"
+((n)) || ok "nothing to update"
+
+# ── 5. Dev setup ─────────────────────────────────────────────────────────────
+step "5. Dev setup"
+if [[ -d ${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev ]]; then
+  "$NEW/dev/setup.sh" --repair || die "the dev setup couldn't be repaired"
+else
+  ok "not installed"
+fi
+
+# ── 6. Start again ───────────────────────────────────────────────────────────
+step "6. Starting the containers again"
+fail=0
+while IFS='|' read -r dir files; do
+  [[ -n $dir ]] || continue
+  dir=${dir/#$OLD/$NEW}
+  files=${files//$OLD/$NEW}
+  args=()
+  IFS=, read -ra fl <<<"$files"
+  for f in "${fl[@]}"; do [[ -z $f ]] || args+=(-f "$f"); done
+  if docker compose --project-directory "$dir" "${args[@]}" up -d >/dev/null 2>&1; then
+    ok "started $(basename "$dir") ($dir)"
+  else
+    warn "couldn't start the project in $dir: cd $dir && docker compose up -d"; fail=1
+  fi
+done <"$STATE_FILE.projects"
+((fail == 0)) || die "some containers didn't start (see above)"
+rm -f "$STATE_FILE" "$STATE_FILE.projects"
+
+cat <<MSG
+
+${G}Done.${O} The home lab is now in $NEW.
+  - Open a new SSH session (or: exec bash -l), so your shell uses the new paths.
+  - Running the setup from another computer: set homelab_dir: "$NEW" in your
+    ansible/config.yml there too.
+MSG

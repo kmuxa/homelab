@@ -16,7 +16,7 @@ mod_check() {
   fi
   if ! has_kvm; then
     bad "/dev/kvm exists but you can't use it"
-    hint "fix: sudo usermod -aG kvm $USER, then log out and back in (from ~/homelab: ./setup.sh --tags dev -e dev_enabled=true does this)"
+    hint "fix: sudo usermod -aG kvm $USER, then log out and back in (from ${DEV_DIR%/dev}: ./setup.sh --tags dev -e dev_enabled=true does this)"
     return 1
   fi
   if (($(mem_mb) < 6000)); then

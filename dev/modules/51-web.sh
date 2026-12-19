@@ -8,7 +8,7 @@ mod_check() {
   # Node's Linux builds need libatomic, which minimal Ubuntu installs leave out.
   if ! grep -q 'libatomic\.so\.1' <<<"$(ldconfig -p 2>/dev/null)"; then
     bad "libatomic1 is missing (Node needs it): sudo apt install libatomic1"
-    hint "or from ~/homelab: ./setup.sh --tags dev -e dev_enabled=true"
+    hint "or from ${DEV_DIR%/dev}: ./setup.sh --tags dev -e dev_enabled=true"
     return 1
   fi
   return 0

@@ -155,8 +155,8 @@ Get this repository onto the server:
 **▶ SERVER** · one line at a time
 ```bash
 sudo apt update && sudo apt install -y git
-git clone https://github.com/kmuxa/homelab.git ~/homelab
-cd ~/homelab
+git clone https://github.com/kmuxa/homelab.git ~/apps/homelab
+cd ~/apps/homelab
 ```
 
 **Optional: change the settings.** The defaults suit most machines. To change them, copy the example file and edit it. Each setting is explained in [`ansible/group_vars/all.yml`](../ansible/group_vars/all.yml).
@@ -238,7 +238,7 @@ ansible-playbook site.yml -K -e @config.yml
 ```
 `-K` asks for the server user's sudo password. Add `--check` first to preview. If you didn't create a `config.yml`, leave out `-e @config.yml`.
 
-The playbook also clones this repository to `~/homelab` on the server, so the apps and updates work there the same way as in A. It checks out the version on GitHub (set `homelab_repo` to use your fork), not the copy on your computer.
+The playbook also clones this repository to `~/apps/homelab` on the server, so the apps and updates work there the same way as in A. It checks out the version on GitHub (set `homelab_repo` to use your fork), not the copy on your computer.
 
 Also worth doing now: [reserve the server's address in your router](#keep-the-same-address), so your SSH config keeps working.
 
@@ -603,8 +603,8 @@ sudo touch /etc/cloud/cloud-init.disabled # cloud setup tool; only slows boot he
 
 **▶ SERVER** · one line at a time
 ```bash
-git clone https://github.com/kmuxa/homelab.git ~/homelab      # if you haven't already
-sudo install -m 0755 ~/homelab/bin/homelab-status /usr/local/bin/homelab-status
+git clone https://github.com/kmuxa/homelab.git ~/apps/homelab      # if you haven't already
+sudo install -m 0755 ~/apps/homelab/bin/homelab-status /usr/local/bin/homelab-status
 ```
 
 ## 16. Check your setup
@@ -651,10 +651,40 @@ Security updates install by themselves (step 7), including Docker and Tailscale.
 ```bash
 sudo apt update && sudo apt full-upgrade
 sudo homelab-status -q                    # says if a reboot is needed
-~/homelab/services/install.sh --update    # newer versions of your apps
+~/apps/homelab/services/install.sh --update    # newer versions of your apps
 ```
 
-To update the setup itself: `cd ~/homelab && git pull && ./setup.sh`. With the development setup, also run `~/homelab/dev/setup.sh --update` ([docs/dev.md](dev.md#updating)). `~/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
+To update the setup itself: `cd ~/apps/homelab && git pull && ./setup.sh`. With the development setup, also run `~/apps/homelab/dev/setup.sh --update` ([docs/dev.md](dev.md#updating)). `~/apps/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
+
+### Where things live, and moving the checkout
+
+The server keeps its home folder tidy: everything that runs the server lives in
+`~/apps/` (this repository at `~/apps/homelab`, with each app's data in
+`services/APP/`), your own development work in `~/code/` (see
+[docs/dev.md](dev.md)), and tools keep their files in the usual hidden places
+(`~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache`).
+
+The checkout can be anywhere: set `homelab_dir` in `ansible/config.yml`. Left
+empty, it is the checkout `setup.sh` runs from on the server, else
+`~/apps/homelab`.
+
+**A server set up before this** has the checkout at `~/homelab`, and keeps
+working there. To move it (apps, data and settings included):
+
+**▶ SERVER**
+```bash
+~/homelab/bin/homelab-move ~/apps/homelab
+```
+
+It stops the containers that use the folder (your apps, and others that mount
+it, such as Dragonfly), moves the folder, records the new place
+(`homelab_dir`, `/etc/homelab/homelab.conf`, other Compose projects' `.env`
+files that named the old path), repairs the dev setup if it is installed, and
+starts everything again. AdGuard's DNS is down for that minute. If it stops
+partway, fix what it says and run the command it prints: it picks up where it
+stopped. Afterwards, open a new SSH session; if you run the setup from your own
+computer, set `homelab_dir: "/home/YOU/apps/homelab"` in your `ansible/config.yml`
+there too.
 
 ### Shutting down and restarting
 

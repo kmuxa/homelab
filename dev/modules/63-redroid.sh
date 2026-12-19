@@ -13,7 +13,7 @@ mod_check() {
   fi
   if ! grep -qw binder /proc/filesystems && ! ls /dev/binder* >/dev/null 2>&1; then
     bad "the kernel has no binder support loaded"
-    hint "fix: set dev_redroid: true in ansible/config.yml and run (from ~/homelab) ./setup.sh --tags dev -e dev_enabled=true"
+    hint "fix: set dev_redroid: true in ansible/config.yml and run (from ${DEV_DIR%/dev}) ./setup.sh --tags dev -e dev_enabled=true"
     return 1
   fi
   return 0

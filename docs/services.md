@@ -15,7 +15,7 @@
 
 **▶ SERVER**
 ```bash
-~/homelab/services/install.sh
+~/apps/homelab/services/install.sh
 ```
 
 A checklist lets you pick apps: move with the **Up/Down** arrow keys (or `k`/`j`), tick or untick with **Space**, `a` ticks all, `n` none, **Enter** installs the ticked apps and `q` quits. Apps already installed start ticked. The installer then works through them one by one, showing each step: preparing settings, pulling and starting, waiting until the app is running (and healthy, if it has a health check), and sharing it. If an app doesn't come up, it shows the container's last log lines, carries on with the others, and lists the result for each app at the end.
@@ -27,7 +27,7 @@ A checklist lets you pick apps: move with the **Up/Down** arrow keys (or `k`/`j`
 
 ## Everyday commands
 
-Run these in `~/homelab/services` on the server:
+Run these in `~/apps/homelab/services` on the server:
 
 | Command | Does |
 |---|---|

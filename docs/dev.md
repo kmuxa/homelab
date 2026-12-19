@@ -59,7 +59,7 @@ tools (`aapt2`, `adb`, the emulator) for Linux on ARM.
 **▶ SERVER.** The system-wide part, once:
 
 ```bash
-cd ~/homelab
+cd ~/apps/homelab
 echo 'dev_enabled: true' >> ansible/config.yml   # or: ./setup.sh --tags dev -e dev_enabled=true
 ./setup.sh --tags dev
 ```
@@ -74,7 +74,7 @@ Add `dev_android_emulator: true` for the emulator's libraries, or
 Then the rest, as your user, without sudo:
 
 ```bash
-~/homelab/dev/setup.sh
+~/apps/homelab/dev/setup.sh
 ```
 
 A checklist shows the modules. Defaults are ticked, and anything a ticked module
@@ -101,10 +101,10 @@ Setup can be run again at any time: it keeps what is already done and picks
 up where it stopped.
 
 - A module that fails says why, and the summary at the end prints the command
-  to resume with, for example `~/homelab/dev/setup.sh accounts lead`. Modules
+  to resume with, for example `~/apps/homelab/dev/setup.sh accounts lead`. Modules
   that were skipped because they need a failed one are in that command too.
 - Fix the reason first. The usual ones: no network (just run it again); a
-  missing system package (`./setup.sh --tags dev` from `~/homelab`, see above);
+  missing system package (`./setup.sh --tags dev` from `~/apps/homelab`, see above);
   a module that can't run on this machine, such as Android on an ARM server
   (untick it). Then run the printed command.
 - A login or pairing step you skipped or that failed can be done later on its
@@ -117,8 +117,8 @@ up where it stopped.
 ### Updating
 
 ```bash
-cd ~/homelab && git pull
-~/homelab/dev/setup.sh --update
+cd ~/apps/homelab && git pull
+~/apps/homelab/dev/setup.sh --update
 exec bash -l
 dev-doctor -q
 ```
@@ -126,17 +126,17 @@ dev-doctor -q
 `--update` upgrades the tools, T3 Code (`t3 update`), the agents and the SDK,
 rewrites the settings the modules manage (Gradle memory, the `gh` wrapper),
 links new commands and checks the lead again. A new module from the update
-isn't installed until you pick it (`~/homelab/dev/setup.sh` shows the menu).
+isn't installed until you pick it (`~/apps/homelab/dev/setup.sh` shows the menu).
 Your own files are never overwritten: if the update notes changed defaults for
 `LEAD.md`, compare and copy what you want:
 
 ```bash
-diff ~/code/NAME/_lead/LEAD.md ~/homelab/dev/templates/LEAD.md
+diff ~/code/NAME/_lead/LEAD.md ~/apps/homelab/dev/templates/LEAD.md
 ```
 
 If an update fails partway, run the same command again.
 
-| Command (in `~/homelab/dev`) | Does |
+| Command (in `~/apps/homelab/dev`) | Does |
 |---|---|
 | `./setup.sh` | menu |
 | `./setup.sh go web` | install named modules, plus what they need |
@@ -164,10 +164,38 @@ Settings, all optional: copy [`dev/templates/dev.example.conf`](../dev/templates
 to `~/.config/homelab-dev/dev.conf` to change versions, which agents to install,
 Gradle memory, how many builds run at once, the SDK path or the emulator.
 
+### Where things go
+
+Nothing new appears in your home folder except `~/code`:
+
+| What | Where |
+|---|---|
+| your projects | `~/code/NAME/REPO` |
+| settings (`dev.conf`, `accounts.conf`, …) | `~/.config/homelab-dev/` |
+| tools (mise, Go, Node, Java…), Android SDK | `~/.local/share/` (mise, `android-sdk`), commands in `~/.local/bin` |
+| Go's module cache and `go install` programs | `~/.local/share/go` (setup moves an old `~/go` there) |
+| logs and state (`quiet` logs, lead-check) | `~/.local/state/homelab-dev/` |
+| AI logins | `~/.claude-NAME`, `~/.codex_NAME`, `~/.config/gh-NAME` |
+| builds copied to the Mac | `~/Library/Caches/homelab-dev/builds` on the Mac |
+
+Tools that insist on their own hidden folder keep it (`~/.gradle`, `~/.android`,
+`~/.t3`).
+
 ## 3. Accounts
 
 **The folder is the identity.** Repositories under `~/code/NAME/` commit and push
-as account NAME, whether you run git or an agent does. Outside `~/code/NAME/`,
+as account NAME, whether you run git or an agent does. Clone your projects
+there, with SSH URLs, once the account is logged in (below):
+
+```bash
+cd ~/code/NAME && git clone git@github.com:OWNER/REPO.git
+```
+
+Then add the folder as a project in T3 ([section 4](#4-your-phone-t3-code)).
+Keep the server's own running checkouts (`~/apps/homelab`, Dragonfly) out of
+`~/code`: agents work and make worktrees there, and the live setup shouldn't be
+their workspace. To work on one of those repositories, clone it a second time
+into `~/code/NAME/`. Outside `~/code/NAME/`,
 git refuses to commit (`user.useConfigOnly`), so nothing goes out under the
 wrong name.
 
@@ -445,7 +473,7 @@ timer.
 
 **redroid (`dev/setup.sh redroid`):** set `dev_redroid: true` and run
 `./setup.sh --tags dev` first. Then
-`docker compose -f ~/homelab/dev/redroid/compose.yaml start && adb connect 127.0.0.1:5555`.
+`docker compose -f ~/apps/homelab/dev/redroid/compose.yaml start && adb connect 127.0.0.1:5555`.
 Stop it when done.
 
 ## 8. iOS and Kotlin Multiplatform: your Mac
@@ -479,7 +507,8 @@ mac-build check              # exit 0 = reachable, 75 = Mac asleep or offline
 ```
 
 `mac-build` copies the project with rsync (skipping build outputs and caches) to
-`~/builds/PROJECT` on the Mac. It builds without code signing, which the
+`~/Library/Caches/homelab-dev/builds/PROJECT` on the Mac (`MAC_DIR` in
+`~/.config/homelab-dev/mac.conf`; a Mac set up earlier keeps `~/builds`). It builds without code signing, which the
 simulator doesn't need, and brings the screenshot back. You see it in the T3
 thread, so you check iOS from your Android phone.
 
@@ -539,6 +568,13 @@ the functions:
 - `mod_remove`: keep the user's data;
 - `mod_status`: print one line, return 0 if installed;
 - optionally `mod_check`: say why the module can't run here.
+
+**Where files go:** never directly in the home folder. Use `$CONF_DIR`
+(settings), `$DATA_DIR` (tools and data), `$STATE_DIR` (logs and state),
+`${XDG_CACHE_HOME:-$HOME/.cache}` (what can be downloaded again) and
+`$CODE_DIR` (projects). If a tool defaults to a visible folder in your home
+(as Go's `~/go` does), point it elsewhere in the module. CI fails on a new
+visible home folder in the scripts (`dev/check-home-paths.sh`).
 
 It appears in the menu and in `--list`. Helpers from
 [`dev/lib.sh`](../dev/lib.sh) are available, for example

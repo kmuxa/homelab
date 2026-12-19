@@ -9,7 +9,7 @@ CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/accounts.conf
 ACCOUNTS=()
 # shellcheck disable=SC1090
 [[ ! -f $CONF ]] || . "$CONF"
-((${#ACCOUNTS[@]})) || { echo "No accounts yet: run ~/homelab/dev/setup.sh accounts" >&2; exit 1; }
+((${#ACCOUNTS[@]})) || { echo "No accounts yet: run $(dirname "$(readlink -f "$0")")/../setup.sh accounts" >&2; exit 1; }
 
 names() { local e; for e in "${ACCOUNTS[@]}"; do echo "${e%%|*}"; done; }
 

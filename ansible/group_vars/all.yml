@@ -8,7 +8,9 @@ homelab_user: ""            # user to set up; empty = the user Ansible logs in a
 homelab_hostname: ""        # empty = keep the current hostname
 homelab_timezone: ""        # e.g. Europe/Berlin; empty = keep the current one
 homelab_locales: [en_US.UTF-8]   # generated so SSH sessions from other computers don't warn
-homelab_dir: ""             # where the repository is checked out on the server; empty = ~/homelab
+homelab_dir: ""             # where the repository is checked out on the server; empty = the checkout
+                            # setup.sh runs from on the server, else ~/apps/homelab (~/homelab if
+                            # it's already there: move it with bin/homelab-move)
 homelab_skip_os_check: false    # true = try other Ubuntu versions (unsupported)
 homelab_show_status: true       # run homelab-status at the end and show its report
 

@@ -12,7 +12,9 @@
 # Settings: ~/.config/homelab-dev/mac.conf (MAC_HOST, MAC_USER, MAC_DIR).
 set -euo pipefail
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/mac.conf
-MAC_HOST="" MAC_USER="" MAC_DIR="builds"
+# MAC_DIR is relative to the Mac's home: a copy that is synced again on every
+# build, so it lives with the Mac's caches rather than in a visible ~/builds.
+MAC_HOST="" MAC_USER="" MAC_DIR="Library/Caches/homelab-dev/builds"
 # shellcheck disable=SC1090
 [[ ! -f $CONF ]] || . "$CONF"
 EX_TEMPFAIL=75

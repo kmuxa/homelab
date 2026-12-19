@@ -64,7 +64,7 @@ if [[ -n ${T3:-} ]] && systemctl --user is-active --quiet t3code.service 2>/dev/
     ok "agent limits: set up by T3 when it first runs an agent (T3 0.1.17 or later; t3 update)"
   fi
   if awk '/^SwapTotal:/ {exit !($2 == 0)}' /proc/meminfo; then
-    warn "no swap: T3 can't slow agents down before the out-of-memory killer acts" "the base setup's zram adds it: ./setup.sh from ~/homelab"
+    warn "no swap: T3 can't slow agents down before the out-of-memory killer acts" "the base setup's zram adds it: ./setup.sh from $(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
   fi
   if grep -q 'Memory protection: off' <<<"$("$T3" service status 2>/dev/null)"; then
     warn "T3 itself isn't protected from the out-of-memory killer" "t3 service protect"
