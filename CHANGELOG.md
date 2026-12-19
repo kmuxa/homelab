@@ -7,6 +7,12 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.1.1 — 2026-12-19
+
+- README and the step-by-step guide now cover `homelab-app` (the guide installs it by hand and
+  lists it under updates), and `docs/apps.md` explains how to use an app with no web page, using Orca
+  as the example: pair its desktop or phone app with the server.
+
 ## 2.1.0 — 2026-12-19
 
 - New command `homelab-app`: install your own apps from a short description file instead of a

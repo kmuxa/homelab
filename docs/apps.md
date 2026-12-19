@@ -145,6 +145,27 @@ not the description file, so it works even if you've since edited or deleted the
 so there is one place to look. It never touches an app it didn't install: a name already used by
 another app, or an existing `~/apps/NAME` folder, is refused.
 
+## Example: Orca (how you use an app with no web page)
+
+[Orca](https://orca.dev) runs bots on your own Claude Code or Codex subscription. `apps/examples/orca.toml`
+installs its headless server. Per Orca's documentation (the example is untested):
+
+- **There is no web page on the server.** You use it from Orca's own app: the desktop app (macOS,
+  Windows, Linux) or the phone app (iOS, Android, beta). You pair the app with the server once:
+  `orca-ide pair --address <your server's Tailscale name>` prints a link for the desktop app
+  (Settings → Remote Orca Servers → Add server), and `orca-ide pair --mobile …` shows a QR code
+  for the phone. Each paired device gets its own token, which you can revoke with `orca-ide pair revoke`.
+- **Bots are created in that app** (Bots in the sidebar, then New bot) and stay on the server, so
+  they keep running when your laptop is closed. They use the Claude or Codex login on the server:
+  `acct NAME claude auth login`, so they follow the same [accounts](dev.md#3-accounts) as your agents.
+- **Tailscale is the recommended way, not the only one.** Orca accepts connections from localhost,
+  your LAN and Tailscale, and refuses public internet addresses unless you add `--allow-public`.
+  Don't forward its port from your router, and don't use `--allow-public`.
+- **Slack, GitHub and Linear bots need no open port.** The server connects out to Orca Cloud, after
+  `orca-ide auth login` on the server.
+- The server's `share` is left off in the example, because the clients talk to Orca's own port and
+  not to a web page, so there is nothing for Tailscale's HTTPS sharing to show.
+
 ## Ask your AI to write it
 
 The format is small and checked, so an AI assistant can write it reliably. Give it the app's

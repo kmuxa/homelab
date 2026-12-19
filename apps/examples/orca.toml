@@ -8,8 +8,11 @@
 name = "orca"
 description = "Orca: a fleet of coding bots on your own subscriptions"
 notes = [
-  "Sign the bots' agent in as one of your accounts: acct NAME claude auth login",
-  "Pair a phone or computer over Tailscale: orca-ide pair --mobile --address <this server's Tailscale name>",
+  "There is no web page to open. Install Orca on your computer or phone and pair it with this server:",
+  "  orca-ide pair --address <this server's Tailscale name>            (link for the desktop app)",
+  "  orca-ide pair --mobile --address <this server's Tailscale name>   (QR code for the phone app)",
+  "Sign the agent in as one of your accounts: acct NAME claude auth login",
+  "For Slack, GitHub or Linear bots: orca-ide auth login",
   "Never forward Orca's port to the internet (its docs say the same).",
 ]
 

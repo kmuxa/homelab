@@ -617,11 +617,25 @@ sudo touch /etc/cloud/cloud-init.disabled # cloud setup tool; only slows boot he
 ```bash
 git clone https://github.com/kmuxa/homelab.git ~/apps/homelab      # if you haven't already
 sudo install -m 0755 ~/apps/homelab/bin/homelab-status /usr/local/bin/homelab-status
+sudo install -m 0755 ~/apps/homelab/bin/homelab-app /usr/local/bin/homelab-app    # for your own apps, see below
 sudo mkdir -p /etc/homelab
 printf "HOMELAB_USER='%s'\nHOMELAB_DIR='%s'\n" "$USER" "$HOME/apps/homelab" | sudo tee /etc/homelab/homelab.conf
 ```
 
 The automated setup also records each run in `/etc/homelab/last-run`, so the report can say when a newer version was pulled but not applied. Set up by hand, the report says the last run is *not recorded*, which is fine.
+
+### Apps of your own: `homelab-app`
+
+The apps in [`services/`](services.md) come with this project. For anything else (a program on GitHub, a Docker image, a download, an npm or apt package), `homelab-app` installs it from a short description file, runs it as a service, and remembers what it created so it can be removed cleanly. It needs Python 3.12 or newer, which Ubuntu 24.04 and 26.04 have. The command is the one installed above; it also needs Docker (step 13) for Docker images and Tailscale (step 12) to share an app's web page, but only for the apps that use them.
+
+**▶ SERVER**
+```bash
+homelab-app add OWNER/REPO       # writes ~/.config/homelab/apps/NAME.toml, then offers to install
+homelab-app list                 # every app on the server
+homelab-app remove NAME          # removes it; its data in ~/apps/NAME/data stays
+```
+
+Each app gets its folder in `~/apps/NAME/` and a manifest in `~/.config/services.d/`, which `homelab-status` and Dragonfly read. The description file format, examples and limits are in [docs/apps.md](apps.md). Without the command, you can still do the same by hand: a Compose file in a folder under `~/apps/`, `docker compose up -d`, and a JSON file for the manifest ([format](services.md#service-manifests-what-monitoring-tools-watch)).
 
 ## 16. Check your setup
 
@@ -658,7 +672,7 @@ Then test what matters:
 2. With Tailscale: connect your computer to another network (a phone hotspot, say) and `ssh homelab` again.
 3. With both Ethernet and Wi-Fi: unplug the cable, and the connection should carry on over Wi-Fi within a few seconds.
 
-**Next:** install some apps with [`services/install.sh`](services.md).
+**Next:** install some apps with [`services/install.sh`](services.md), or add your own with [`homelab-app`](apps.md).
 
 ## 17. Living with it
 
@@ -671,6 +685,7 @@ Security updates install by themselves (step 7), including Docker and Tailscale.
 sudo apt update && sudo apt full-upgrade
 sudo homelab-status -q                    # says if a reboot is needed
 ~/apps/homelab/services/install.sh --update    # newer versions of your apps
+homelab-app update                             # newer versions of your own apps
 ```
 
 To update the setup itself: `cd ~/apps/homelab && git pull && ./setup.sh`. `homelab-status --version` shows which version you're on, and [`CHANGELOG.md`](../CHANGELOG.md) what each version changed; until `./setup.sh` has applied a pulled version, `homelab-status` warns *Setup applied: version …*. With the development setup, also run `~/apps/homelab/dev/setup.sh --update` ([docs/dev.md](dev.md#updating)). `~/apps/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
@@ -679,7 +694,7 @@ To update the setup itself: `cd ~/apps/homelab && git pull && ./setup.sh`. `home
 
 The server keeps its home folder tidy: everything that runs the server lives in
 `~/apps/` (this repository at `~/apps/homelab`, with each app's data in
-`services/APP/`), your own development work in `~/code/` (see
+`services/APP/`, and apps you added with `homelab-app` in `~/apps/NAME/`), your own development work in `~/code/` (see
 [docs/dev.md](dev.md)), and tools keep their files in the usual hidden places
 (`~/.config`, `~/.local/share`, `~/.local/state`, `~/.cache`).
 
