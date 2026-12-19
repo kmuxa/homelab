@@ -1,0 +1,14 @@
+# An app that ships as a Docker image: homelab-app writes the Compose file with
+# this project's safe defaults (127.0.0.1 only, memory limit, no-new-privileges)
+# and shares the port over Tailscale. NOT YET TESTED on a real server.
+name = "uptime-kuma"
+description = "Uptime Kuma: status pages and uptime checks"
+
+[source]
+type = "compose"
+image = "louislam/uptime-kuma:1"
+port = 3001                                  # the port inside the container
+volumes = ["{data_dir}:/app/data"]           # {data_dir} = ~/apps/uptime-kuma/data, kept when you remove the app
+
+[web]
+port = 3010                                  # the port on this server

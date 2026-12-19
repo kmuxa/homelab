@@ -1,0 +1,24 @@
+# Orca (https://orca.dev): runs a fleet of coding bots on your own Claude Code
+# or Codex subscription. This is the headless server build, with no desktop.
+#
+# NOT YET TESTED on a real server: the options are taken from Orca's docs
+# (orca.dev/docs/remote-servers). Check them before relying on it.
+#
+#   cp apps/examples/orca.toml ~/.config/homelab/apps/   (or: homelab-app install apps/examples/orca.toml)
+name = "orca"
+description = "Orca: a fleet of coding bots on your own subscriptions"
+notes = [
+  "Sign the bots' agent in as one of your accounts: acct NAME claude auth login",
+  "Pair a phone or computer over Tailscale: orca-ide pair --mobile --address <this server's Tailscale name>",
+  "Never forward Orca's port to the internet (its docs say the same).",
+]
+
+[source]
+type = "download"
+repo = "stablyai/orca"
+asset = "orca-server-linux-{arch}.tar.gz"   # x64 or arm64, picked for this machine
+bin = ["bin/orca-ide"]                      # adds the orca-ide command to ~/.local/bin
+
+[run]
+command = "{dir}/bin/orca-ide serve --port 6768 --supervise --no-pairing"
+memory_max = "2G"

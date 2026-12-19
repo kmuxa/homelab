@@ -7,6 +7,18 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.1.0 — 2026-12-19
+
+- New command `homelab-app`: install your own apps from a short description file instead of a
+  script. It handles Docker images, GitHub releases and downloads (tarballs, zips, AppImages),
+  mise tools and apt packages, runs them as systemd user services, shares their web page over
+  Tailscale, and writes a service manifest so Dragonfly and `homelab-status` find them.
+  It remembers what it created, so `homelab-app remove` is exact and keeps your data.
+  `homelab-app add OWNER/REPO` writes the description for you. See [docs/apps.md](docs/apps.md).
+- `./setup.sh` installs the command to `/usr/local/bin`. Nothing changes for existing apps.
+- Tested by unit tests only (the whole install, update and remove cycle with the system calls
+  faked); not yet run on a real server.
+
 ## 2.0.2 — 2026-12-19
 
 - After installing Dozzle, the installer now points to `~/apps/dragonfly/install.sh`,

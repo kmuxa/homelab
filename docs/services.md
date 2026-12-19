@@ -161,4 +161,6 @@ Create `services/APP/compose.yaml` following the pattern of the others:
 - set `mem_limit`, `cpus` and `security_opt: ["no-new-privileges:true"]`;
 - if it is safe to stop when the server needs memory, add the labels `svc.control: "true"` and `svc.url: ${WEB_URL:-}`, as imgproxy does ([Labels for monitoring tools](#labels-for-monitoring-tools)).
 
-`homelab-status` reports on it automatically. Start it with `docker compose up -d` in its folder. To give it a menu entry and a [service manifest](#service-manifests-what-monitoring-tools-watch), add a line to the `APPS` list in `install.sh`, ending with its health check address on the `homelab` network (or `-` if it has none).
+To add an app that is only yours (a Docker image, a GitHub release, a download), use [`homelab-app`](apps.md) instead: it needs no edits to this repository, and the app still shows up in `homelab-app list`, `homelab-status` and Dragonfly.
+
+To contribute an app to this project, create `services/APP/compose.yaml` the same way. `homelab-status` reports on it automatically. Start it with `docker compose up -d` in its folder. To give it a menu entry and a [service manifest](#service-manifests-what-monitoring-tools-watch), add a line to the `APPS` list in `install.sh`, ending with its health check address on the `homelab` network (or `-` if it has none).

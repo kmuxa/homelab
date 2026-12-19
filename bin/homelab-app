@@ -1,0 +1,1373 @@
+#!/usr/bin/env python3
+"""homelab-app: install, update and remove your own apps from a small spec file.
+
+An app is described by a TOML file in ~/.config/homelab/apps/NAME.toml. It says
+WHAT the app is (a Docker image, a GitHub release, a download, an apt package or
+a mise tool) and how it runs; homelab-app works out the rest, remembers what it
+created, and so can remove it exactly. Every app gets a service manifest in
+~/.config/services.d/, so Dragonfly and homelab-status find it.
+
+  homelab-app add SOURCE      write a spec for a GitHub repo, Docker image or URL
+  homelab-app list            every app on this server, installed or not
+  homelab-app install NAME    install (or re-apply) an app; NAME may be a .toml file
+  homelab-app update [NAME]   update one app, or all of them
+  homelab-app remove NAME     remove it, keeping its data (--purge deletes that too)
+  homelab-app status [NAME]   is it running?
+  homelab-app plan NAME       show what install would do, without doing it
+  homelab-app check FILE      check a spec file for mistakes
+
+The spec format is documented in docs/apps.md. Safe to run again at any time.
+Needs Python 3.12 or newer (Ubuntu 24.04 and 26.04 have it) and nothing else.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import tomllib
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+# ── Output ───────────────────────────────────────────────────────────────────
+_COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+
+def _c(code: str, text: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if _COLOR else text
+
+
+def say(msg: str) -> None:
+    print(f"\n{_c('1', '== ' + msg + ' ==')}")
+
+
+def step(msg: str) -> None:
+    print(f"  {_c('2', '…')} {msg}")
+
+
+def ok(msg: str) -> None:
+    print(f"  {_c('32', '✓')} {msg}")
+
+
+def warn(msg: str) -> None:
+    print(f"  {_c('33', '!')} {msg}")
+
+
+def bad(msg: str) -> None:
+    print(f"  {_c('31', '✗')} {msg}")
+
+
+class AppError(Exception):
+    """Something the user can fix; shown without a traceback."""
+
+
+# ── Where things live ────────────────────────────────────────────────────────
+class Paths:
+    """Resolved on every use, so environment changes (and tests) take effect."""
+
+    def __init__(self) -> None:
+        home = Path(os.environ.get("HOME") or Path.home())
+        cfg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+        state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local" / "state")
+        self.home = home
+        self.specs = Path(os.environ.get("HOMELAB_APP_SPECS") or cfg / "homelab" / "apps")
+        self.apps = Path(os.environ.get("HOMELAB_APPS_DIR") or home / "apps")
+        self.state = state / "homelab" / "apps"
+        self.services_d = Path(os.environ.get("SERVICES_DIR") or cfg / "services.d")
+        self.units = cfg / "systemd" / "user"
+        self.bin = home / ".local" / "bin"
+
+    def app_dir(self, name: str) -> Path:
+        return self.apps / name
+
+
+# Folders under ~/apps that belong to the home lab itself.
+RESERVED = {"homelab", "dragonfly"}
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+PKG_RE = re.compile(r"^[a-z0-9][a-z0-9.+:~-]*$")
+NETWORK = "homelab"
+
+# ── Machine ──────────────────────────────────────────────────────────────────
+_ARCHES = {
+    "x86_64": ("x64", "x86_64", "amd64"),
+    "amd64": ("x64", "x86_64", "amd64"),
+    "aarch64": ("arm64", "aarch64", "arm64"),
+    "arm64": ("arm64", "aarch64", "arm64"),
+}
+# Words an asset name may use for each architecture.
+_ARCH_WORDS = {
+    "x64": ["x86_64", "x86-64", "x64", "amd64"],
+    "arm64": ["aarch64", "arm64"],
+}
+
+
+def arch_names() -> tuple[str, str, str]:
+    """(x64/arm64, x86_64/aarch64, amd64/arm64) for this machine."""
+    machine = platform.machine().lower()
+    if machine not in _ARCHES:
+        raise AppError(f"unsupported CPU: {machine} (only x86-64 and ARM64 are supported)")
+    return _ARCHES[machine]
+
+
+def sh(cmd: list[str], *, check: bool = True, capture: bool = False, env: dict | None = None,
+       cwd: str | Path | None = None) -> subprocess.CompletedProcess:
+    """Run a command. The only place that starts programs, so tests can replace it."""
+    full_env = dict(os.environ)
+    if env:
+        full_env.update(env)
+    try:
+        res = subprocess.run(cmd, check=False, text=True, capture_output=capture, env=full_env, cwd=cwd)
+    except FileNotFoundError:
+        raise AppError(f"{cmd[0]} is not installed") from None
+    if check and res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip().splitlines()
+        raise AppError(f"{' '.join(cmd[:3])}… failed" + (f": {detail[-1]}" if detail else ""))
+    return res
+
+
+def have(cmd: str) -> bool:
+    return shutil.which(cmd) is not None
+
+
+def mise_path() -> str:
+    found = shutil.which("mise") or str(Paths().bin / "mise")
+    if not os.access(found, os.X_OK):
+        raise AppError("mise is not installed. Run dev/setup.sh mise, or see https://mise.jdx.dev")
+    return found
+
+
+# ── The spec ─────────────────────────────────────────────────────────────────
+# key -> kind. Kinds: str, int, bool, strs (list of str), strmap (table of str).
+SCHEMA: dict[str, dict[str, str]] = {
+    "": {"name": "str", "description": "str", "source": "table", "run": "table", "web": "table",
+         "hooks": "table", "notes": "strs", "needs": "strs"},
+    "source": {"type": "str", "url": "str", "repo": "str", "asset": "str", "version": "str",
+               "sha256": "str", "checksum_url": "str", "extract": "str", "flatten": "bool",
+               "bin": "strs", "image": "str", "file": "str", "port": "int", "env": "strmap",
+               "volumes": "strs", "tool": "str", "packages": "strs"},
+    "run": {"command": "str", "env": "strmap", "workdir": "str", "memory_max": "str", "restart": "str"},
+    "web": {"port": "int", "health": "str", "share": "bool"},
+    "hooks": {"post_install": "strs", "pre_remove": "strs"},
+}
+TYPES = ("compose", "download", "mise", "apt")
+EXTRACT = ("auto", "tar", "zip", "none")
+
+
+def _kind_ok(value: object, kind: str) -> bool:
+    if kind == "str":
+        return isinstance(value, str)
+    if kind == "int":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "bool":
+        return isinstance(value, bool)
+    if kind == "table":
+        return isinstance(value, dict)
+    if kind == "strs":
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    if kind == "strmap":
+        return isinstance(value, dict) and all(isinstance(v, (str, int, bool)) for v in value.values())
+    return False
+
+
+_KIND_WORDS = {"str": "text", "int": "a number", "bool": "true or false", "table": "a [table]",
+               "strs": "a list of text", "strmap": "a table of values"}
+
+
+def validate(data: dict, default_name: str = "") -> list[str]:
+    """Return every problem found in a parsed spec (empty list = fine)."""
+    errs: list[str] = []
+    for section, keys in SCHEMA.items():
+        table = data if section == "" else data.get(section)
+        if table is None:
+            continue
+        label = f"[{section}] " if section else ""
+        if not isinstance(table, dict):
+            errs.append(f"{section} must be a [table]")
+            continue
+        for key, value in table.items():
+            if key not in keys:
+                near = [k for k in keys if k[:3] == key[:3]]
+                hint = f" (did you mean {near[0]}?)" if near else ""
+                errs.append(f"{label}unknown setting '{key}'{hint}. Allowed: {', '.join(sorted(keys))}")
+            elif not _kind_ok(value, keys[key]):
+                errs.append(f"{label}{key} must be {_KIND_WORDS[keys[key]]}")
+    if errs:
+        return errs
+
+    name = data.get("name", default_name)
+    if not NAME_RE.match(name or ""):
+        errs.append("name must be lowercase letters, digits and - (at most 40), e.g. my-app")
+    elif name in RESERVED:
+        errs.append(f"'{name}' is the name of a home lab folder; choose another")
+
+    src = data.get("source")
+    if not src:
+        return [*errs, "missing [source] section"]
+    typ = src.get("type")
+    if typ not in TYPES:
+        return [*errs, f"[source] type must be one of: {', '.join(TYPES)}"]
+
+    def need(cond: bool, msg: str) -> None:
+        if not cond:
+            errs.append(msg)
+
+    if typ == "compose":
+        need(bool(src.get("image")) != bool(src.get("file")), "[source] compose needs either image or file (not both)")
+        if src.get("image"):
+            need("port" in src or "web" not in data, "[source] port (the container's port) is needed with [web]")
+        if "run" in data:
+            errs.append("[run] is for native apps; a Docker app runs its own containers")
+        for k in ("url", "repo", "asset", "tool", "packages"):
+            need(k not in src, f"[source] {k} doesn't apply to type compose")
+    elif typ == "download":
+        has_url, has_repo = bool(src.get("url")), bool(src.get("repo"))
+        need(has_url != has_repo, "[source] download needs either url, or repo and asset (not both)")
+        if has_repo:
+            need(bool(re.match(r"^[\w.-]+/[\w.-]+$", src["repo"])), "[source] repo must look like owner/name")
+            need(bool(src.get("asset")), "[source] repo needs asset: the file name to download, e.g. app-linux-{arch}.tar.gz (* matches anything)")
+        if has_url:
+            need(src["url"].startswith(("https://", "file://")), "[source] url must start with https://")
+        need(src.get("extract", "auto") in EXTRACT, f"[source] extract must be one of: {', '.join(EXTRACT)}")
+        for k in ("image", "file", "tool", "packages"):
+            need(k not in src, f"[source] {k} doesn't apply to type download")
+    elif typ == "mise":
+        need(bool(src.get("tool")), "[source] mise needs tool, e.g. github:owner/repo, npm:name or pipx:name")
+    elif typ == "apt":
+        pk = src.get("packages") or []
+        need(bool(pk), "[source] apt needs packages = [\"name\", …]")
+        need(all(PKG_RE.match(p) for p in pk), "[source] packages: each must be a plain package name")
+
+    run, web = data.get("run"), data.get("web")
+    if run is not None:
+        need(bool(run.get("command")), "[run] needs command")
+        need(run.get("restart", "on-failure") in ("on-failure", "always", "no"), "[run] restart must be on-failure, always or no")
+        if "memory_max" in run:
+            need(bool(re.match(r"^\d+[KMG]?$", run["memory_max"])), "[run] memory_max looks like 512M or 2G")
+    if web is not None:
+        need("port" in web, "[web] needs port")
+        if "port" in web:
+            need(1 <= web["port"] <= 65535, "[web] port must be 1-65535")
+        need(typ == "compose" or run is not None, "[web] needs [run] (the app must listen on that port); Docker apps don't")
+    if "needs" in data:
+        for n in data["needs"]:
+            need(n in ("docker", "tailscale", "mise"), f"needs: '{n}' isn't known (docker, tailscale, mise)")
+    return errs
+
+
+def load_spec(path: Path) -> dict:
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise AppError(f"{path}: not valid TOML: {e}") from None
+    except OSError as e:
+        raise AppError(f"can't read {path}: {e.strerror}") from None
+    data.setdefault("name", path.stem)
+    errs = validate(data, path.stem)
+    if errs:
+        raise AppError(f"{path}:\n    " + "\n    ".join(errs))
+    return data
+
+
+def find_spec(arg: str) -> tuple[dict, Path]:
+    """A spec by app name (in the specs folder) or by file path."""
+    p = Path(arg).expanduser()
+    if arg.endswith(".toml") or (p.is_file() and "/" in arg):
+        if not p.is_file():
+            raise AppError(f"no such file: {arg}")
+        return load_spec(p), p
+    path = Paths().specs / f"{arg}.toml"
+    if not path.is_file():
+        raise AppError(f"no spec for '{arg}' in {path.parent}. Make one with: homelab-app add")
+    return load_spec(path), path
+
+
+def adopt_spec(spec: dict, path: Path) -> Path:
+    """Put a spec given as a file into the specs folder (so update/remove find it)."""
+    dest = Paths().specs / f"{spec['name']}.toml"
+    if path.resolve() != dest.resolve():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest)
+        ok(f"spec saved as {dest}")
+    return dest
+
+
+# ── Placeholders ─────────────────────────────────────────────────────────────
+def placeholders(name: str, version: str = "") -> dict[str, str]:
+    p = Paths()
+    a, g, d = arch_names()
+    return {
+        "name": name, "app_dir": str(p.app_dir(name)), "dir": str(p.app_dir(name) / "app"),
+        "data_dir": str(p.app_dir(name) / "data"), "bin_dir": str(p.bin), "home": str(p.home),
+        "arch": a, "arch_gnu": g, "arch_deb": d, "version": version,
+    }
+
+
+def expand(text: str, name: str, version: str = "", extra: dict | None = None) -> str:
+    table = placeholders(name, version)
+    table.update(extra or {})
+
+    def repl(m: re.Match) -> str:
+        key = m.group(1)
+        if key not in table:
+            raise AppError(f"unknown placeholder {{{key}}}. Known: {', '.join('{' + k + '}' for k in sorted(table))}")
+        return table[key]
+
+    return re.sub(r"\{(\w+)\}", repl, text)
+
+
+# ── State: what each app created, so removal is exact ────────────────────────
+def state_file(name: str) -> Path:
+    return Paths().state / f"{name}.json"
+
+
+def load_state(name: str) -> dict | None:
+    try:
+        return json.loads(state_file(name).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def save_state(name: str, st: dict) -> None:
+    f = state_file(name)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st, indent=2, sort_keys=True) + "\n")
+    tmp.replace(f)
+
+
+def installed_names() -> list[str]:
+    d = Paths().state
+    return sorted(p.stem for p in d.glob("*.json")) if d.is_dir() else []
+
+
+# ── Service manifests (read by Dragonfly and other monitoring tools) ─────────
+def write_manifest(name: str, fields: dict) -> None:
+    """Same format as services/install.sh and dev/lib.sh (docs/services.md)."""
+    body = {"schema": 1, "id": name}
+    body.update({k: v for k, v in fields.items() if v not in ("", None)})
+    text = json.dumps(body, ensure_ascii=False)
+    d = Paths().services_d
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{name}.json"
+    if f.is_file() and f.read_text().strip() == text:
+        return
+    tmp = f.with_suffix(".json.tmp")
+    tmp.write_text(text + "\n")
+    tmp.chmod(0o644)
+    tmp.replace(f)
+
+
+def manifest_exists(name: str) -> bool:
+    return (Paths().services_d / f"{name}.json").is_file()
+
+
+# ── Tailscale, systemd, linger ───────────────────────────────────────────────
+def tailscale_dns() -> str:
+    """The server's name on the tailnet, or '' when Tailscale isn't running."""
+    if not have("tailscale"):
+        return ""
+    res = sh(["tailscale", "status", "--json"], check=False, capture=True)
+    try:
+        info = json.loads(res.stdout)
+    except ValueError:
+        return ""
+    if info.get("BackendState") != "Running":
+        return ""
+    return str(info.get("Self", {}).get("DNSName", "")).rstrip(".")
+
+
+def web_url(spec: dict, shared: bool) -> str:
+    port = (spec.get("web") or {}).get("port")
+    if not port:
+        return ""
+    dns = tailscale_dns() if shared else ""
+    return f"https://{dns}:{port}" if dns else f"http://localhost:{port}"
+
+
+def user_env() -> dict:
+    return {"XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"}
+
+
+def systemctl(*args: str, check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
+    return sh(["systemctl", "--user", *args], check=check, capture=capture, env=user_env())
+
+
+def unit_name(name: str) -> str:
+    return f"homelab-app-{name}.service"
+
+
+def ensure_linger() -> None:
+    user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
+    res = sh(["loginctl", "show-user", user, "--property=Linger", "--value"], check=False, capture=True)
+    if (res.stdout or "").strip() == "yes":
+        return
+    step("letting your services keep running after you log out (needs sudo)")
+    if sh(["sudo", "loginctl", "enable-linger", user], check=False).returncode != 0:
+        warn(f"couldn't. Run: sudo loginctl enable-linger {user}  (otherwise the app stops when you log out)")
+
+
+def systemd_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def unit_text(spec: dict, version: str) -> str:
+    name, run = spec["name"], spec["run"]
+    p = Paths()
+    app_dir = p.app_dir(name)
+    workdir = expand(run["workdir"], name, version) if run.get("workdir") else str(app_dir / "app")
+    command = expand(run["command"], name, version).replace("%", "%%")
+    path = ":".join([str(p.bin), str(p.home / ".local/share/mise/shims"), "/usr/local/bin", "/usr/bin", "/bin"])
+    lines = [
+        "# Managed by homelab-app. Change the spec (homelab-app install NAME), not this file.",
+        "[Unit]",
+        f"Description={spec.get('description') or name}",
+        "After=network-online.target",
+        "Wants=network-online.target",
+        "",
+        "[Service]",
+        f"WorkingDirectory={workdir}",
+        f"Environment={systemd_quote('PATH=' + path)}",
+        f"EnvironmentFile=-{app_dir}/env",
+        f"EnvironmentFile=-{app_dir}/.env",
+        f"ExecStart={command}",
+        f"Restart={run.get('restart', 'on-failure')}",
+        "RestartSec=5",
+    ]
+    if run.get("memory_max"):
+        lines.append(f"MemoryMax={run['memory_max']}")
+    lines += ["", "[Install]", "WantedBy=default.target", ""]
+    return "\n".join(lines)
+
+
+def env_file_text(env: dict) -> str:
+    out = ["# Written by homelab-app from [run] env in the spec. Put secrets in .env instead."]
+    for k, v in env.items():
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
+            raise AppError(f"env name '{k}' isn't valid")
+        s = str(v).lower() if isinstance(v, bool) else str(v)
+        out.append(f'{k}="' + s.replace("\\", "\\\\").replace('"', '\\"') + '"')
+    return "\n".join(out) + "\n"
+
+
+def write_if_changed(path: Path, text: str, mode: int = 0o644) -> bool:
+    if path.is_file() and path.read_text() == text:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.chmod(mode)
+    tmp.replace(path)
+    return True
+
+
+# ── Downloads ────────────────────────────────────────────────────────────────
+def http_get(url: str, *, accept: str = "") -> urllib.request.addinfourl:
+    headers = {"User-Agent": "homelab-app"}
+    if accept:
+        headers["Accept"] = accept
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and "github.com" in url:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60)
+    except urllib.error.HTTPError as e:
+        raise AppError(f"{url}: HTTP {e.code}" + (" (GitHub's rate limit? set GITHUB_TOKEN)" if e.code == 403 else "")) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise AppError(f"{url}: {getattr(e, 'reason', e)}") from None
+
+
+def fetch(url: str, dest: Path) -> str:
+    """Download to dest; return its sha256."""
+    h = hashlib.sha256()
+    with http_get(url) as resp, open(dest, "wb") as out:
+        while chunk := resp.read(1 << 20):
+            h.update(chunk)
+            out.write(chunk)
+    return h.hexdigest()
+
+
+def github_release(repo: str, version: str = "") -> dict:
+    api = f"https://api.github.com/repos/{repo}/releases/" + (f"tags/{version}" if version else "latest")
+    with http_get(api, accept="application/vnd.github+json") as resp:
+        return json.load(resp)
+
+
+def pick_asset(assets: list[dict], pattern: str) -> dict:
+    hits = [a for a in assets if fnmatch.fnmatch(a["name"], pattern)]
+    if not hits:
+        names = ", ".join(a["name"] for a in assets[:12])
+        raise AppError(f"no release file matches '{pattern}'. The release has: {names}")
+    return hits[0]
+
+
+def checksum_from(url: str, filename: str) -> str:
+    with http_get(url) as resp:
+        text = resp.read().decode("utf-8", "replace")
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-1].lstrip("*").endswith(filename) and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            return parts[0].lower()
+    raise AppError(f"{filename} isn't listed in {url}")
+
+
+def resolve_download(spec: dict) -> dict:
+    """Work out what to download: {url, filename, version, sha256 (expected, or '')}."""
+    src, name = spec["source"], spec["name"]
+    expected = src.get("sha256", "").lower()
+    if src.get("repo"):
+        rel = github_release(src["repo"], src.get("version", ""))
+        tag = rel.get("tag_name", "")
+        pattern = expand(src["asset"], name, tag.lstrip("v"))
+        asset = pick_asset(rel.get("assets", []), pattern)
+        digest = str(asset.get("digest") or "")
+        if not expected and digest.startswith("sha256:"):
+            expected = digest[7:]
+        info = {"url": asset["browser_download_url"], "filename": asset["name"], "version": tag}
+    else:
+        url = expand(src["url"], name, src.get("version", ""))
+        info = {"url": url, "filename": url.rsplit("/", 1)[-1].split("?")[0] or "download", "version": src.get("version", "")}
+    if not expected and src.get("checksum_url"):
+        expected = checksum_from(expand(src["checksum_url"], name, info["version"].lstrip("v")), info["filename"])
+    info["sha256"] = expected
+    return info
+
+
+def archive_kind(filename: str, wanted: str) -> str:
+    if wanted != "auto":
+        return wanted
+    low = filename.lower()
+    if low.endswith((".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tbz2", ".tar.zst", ".tar")):
+        return "tar"
+    if low.endswith(".zip"):
+        return "zip"
+    return "none"
+
+
+def extract(archive: Path, kind: str, dest: Path) -> None:
+    dest.mkdir(parents=True)
+    if kind == "tar":
+        with tarfile.open(archive) as tf:
+            tf.extractall(dest, filter="data")  # refuses paths outside dest, device files, setuid
+    elif kind == "zip":
+        root = dest.resolve()
+        with zipfile.ZipFile(archive) as zf:
+            for member in zf.infolist():
+                if not str((dest / member.filename).resolve()).startswith(str(root)):
+                    raise AppError(f"{archive.name} contains an unsafe path: {member.filename}")
+            zf.extractall(dest)
+            for member in zf.infolist():  # zip doesn't keep the executable bit by itself
+                mode = member.external_attr >> 16
+                if mode & 0o111 and not member.is_dir():
+                    (dest / member.filename).chmod(0o755)
+    else:
+        raise AppError(f"don't know how to unpack {archive.name}")
+
+
+def hoist_single_folder(folder: Path) -> None:
+    """app-1.2/ containing everything → move its contents up one level."""
+    kids = list(folder.iterdir())
+    if len(kids) == 1 and kids[0].is_dir() and not kids[0].is_symlink():
+        inner = kids[0]
+        tmp = folder.with_name(folder.name + ".hoist")
+        inner.rename(tmp)
+        folder.rmdir()
+        tmp.rename(folder)
+
+
+# ── Installing the source ────────────────────────────────────────────────────
+def link_bins(program_dir: Path, bins: list[str]) -> list[str]:
+    created: list[str] = []
+    b = Paths().bin
+    b.mkdir(parents=True, exist_ok=True)
+    for rel in bins:
+        target = (program_dir / rel).resolve()
+        if not str(target).startswith(str(program_dir.resolve())) or not target.exists():
+            raise AppError(f"bin: {rel} isn't inside the downloaded app")
+        target.chmod(target.stat().st_mode | 0o755)
+        link = b / target.name
+        if link.is_symlink() or link.exists():
+            if link.is_symlink() and str(link.resolve()).startswith(str(program_dir.resolve().parent)):
+                link.unlink()
+            else:
+                raise AppError(f"{link} already exists and isn't from this app")
+        link.symlink_to(target)
+        created.append(str(link))
+        ok(f"command: {link.name}")
+    return created
+
+
+def install_download(spec: dict, st: dict) -> bool:
+    """Download and unpack. Returns True when the files changed."""
+    name, src = spec["name"], spec["source"]
+    program = Paths().app_dir(name) / "app"
+    step("looking up the download")
+    info = resolve_download(spec)
+    have_files = program.is_dir() and bool(st.get("version"))
+    if have_files and info["sha256"] and st.get("sha256") == info["sha256"]:
+        ok(f"already at {st['version']}")
+        return False
+    if have_files and src.get("repo") and info["version"] and st.get("version") == info["version"]:
+        ok(f"already at {info['version']}")
+        return False
+    with tempfile.TemporaryDirectory(prefix="homelab-app-") as tmpdir:
+        tmp = Path(tmpdir)
+        archive = tmp / info["filename"]
+        step(f"downloading {info['filename']}")
+        got = fetch(info["url"], archive)
+        if info["sha256"] and got != info["sha256"]:
+            raise AppError(f"checksum mismatch for {info['filename']}: expected {info['sha256']}, got {got}")
+        ok("checksum verified" if info["sha256"] else "downloaded (the publisher gives no checksum to verify)")
+        if have_files and st.get("sha256") == got:
+            ok("same file as installed")
+            return False
+        kind = archive_kind(info["filename"], src.get("extract", "auto"))
+        staging = tmp / "program"
+        if kind == "none":
+            staging.mkdir()
+            shutil.copyfile(archive, staging / info["filename"])
+            (staging / info["filename"]).chmod(0o755)
+        else:
+            step("unpacking")
+            extract(archive, kind, staging)
+            if src.get("flatten", True):
+                hoist_single_folder(staging)
+        bins = src.get("bin")
+        if bins is None and kind == "none":
+            bins = [info["filename"]]
+        # Swap in the new files; keep the old ones until the swap worked.
+        program.parent.mkdir(parents=True, exist_ok=True)
+        old = program.with_name("app.old")
+        if old.exists():
+            shutil.rmtree(old)
+        if program.exists():
+            program.rename(old)
+        shutil.move(str(staging), str(program))
+        shutil.rmtree(old, ignore_errors=True)
+    for link in st.get("links", []):
+        Path(link).unlink(missing_ok=True)
+    st["links"] = link_bins(program, bins or [])
+    st["sha256"] = info["sha256"] or got
+    st["version"] = info["version"] or got[:12]
+    return True
+
+
+def compose_text(spec: dict) -> str:
+    """A Compose file with the home lab's safe defaults for a plain image."""
+    name, src, web = spec["name"], spec["source"], spec.get("web") or {}
+    q = json.dumps  # a JSON string is a valid YAML string
+    lines = [
+        f"# Generated by homelab-app from {name}.toml. To use your own file, set [source] file.",
+        "services:",
+        f"  {name}:",
+        f"    image: {q(expand(src['image'], name))}",
+        f"    container_name: {name}",
+        "    restart: unless-stopped",
+    ]
+    if web.get("port"):
+        lines += ["    ports:", f"      - {q('127.0.0.1:%d:%d' % (web['port'], src['port']))}"]
+    if src.get("env"):
+        lines.append("    environment:")
+        lines += [f"      {k}: {q(str(v))}" for k, v in src["env"].items()]
+    lines.append("    env_file:")
+    lines += ["      - path: .env", "        required: false"]
+    vols = [expand(v, name) for v in src.get("volumes", [])]
+    if vols:
+        lines.append("    volumes:")
+        lines += [f"      - {q(v)}" for v in vols]
+    lines += [
+        "    labels:",
+        '      svc.control: "true"',
+        f"    networks: [{NETWORK}]",
+        "    mem_limit: 512m",
+        "    cpus: 1.0",
+        '    security_opt: ["no-new-privileges:true"]',
+        "",
+        "networks:",
+        f"  {NETWORK}:",
+        "    external: true",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def compose(name: str, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return sh(["docker", "compose", "-p", name, "--project-directory", str(Paths().app_dir(name)), *args], check=check)
+
+
+def install_compose(spec: dict, st: dict) -> bool:
+    name, src = spec["name"], spec["source"]
+    d = Paths().app_dir(name)
+    if src.get("file"):
+        origin = Path(expand(src["file"], name)).expanduser()
+        if not origin.is_absolute() and st.get("spec_path"):
+            origin = Path(st["spec_path"]).parent / origin
+        if not origin.is_file():
+            raise AppError(f"[source] file: {origin} not found (a path next to the spec, or absolute)")
+        text = origin.read_text()
+    else:
+        text = compose_text(spec)
+    if sh(["docker", "network", "inspect", NETWORK], check=False, capture=True).returncode != 0:
+        step(f"creating the Docker network '{NETWORK}'")
+        sh(["docker", "network", "create", NETWORK], capture=True)
+    changed = write_if_changed(d / "compose.yaml", text)
+    step("pulling the image and starting")
+    compose(name, "up", "-d", "--remove-orphans", "--quiet-pull")
+    st["version"] = st.get("version") or "image"
+    return changed
+
+
+def install_mise(spec: dict, st: dict) -> bool:
+    tool, ver = spec["source"]["tool"], spec["source"].get("version", "latest")
+    step(f"installing {tool}@{ver} with mise")
+    sh([mise_path(), "use", "-g", "--quiet", f"{tool}@{ver}"])
+    st["mise_tool"] = tool
+    st["version"] = ver
+    return True
+
+
+def install_apt(spec: dict, st: dict) -> bool:
+    pkgs = spec["source"]["packages"]
+    step(f"installing {' '.join(pkgs)} with apt (needs sudo)")
+    sh(["sudo", "apt-get", "install", "-y", "--no-install-recommends", *pkgs])
+    st["apt_packages"] = pkgs
+    st["version"] = "apt"
+    return True
+
+
+# ── Install / update / remove ────────────────────────────────────────────────
+def check_needs(spec: dict) -> None:
+    needs = set(spec.get("needs", []))
+    typ = spec["source"]["type"]
+    if typ == "compose":
+        needs.add("docker")
+    if typ == "mise":
+        needs.add("mise")
+    if "docker" in needs and (not have("docker") or sh(["docker", "info"], check=False, capture=True).returncode != 0):
+        raise AppError("Docker isn't available to you. See docs/guide.md (Docker); you may need to log out and in after joining the docker group")
+    if "mise" in needs:
+        mise_path()
+    if "tailscale" in needs and not tailscale_dns():
+        raise AppError("Tailscale isn't running, and this app needs it")
+
+
+def check_collision(spec: dict) -> None:
+    name = spec["name"]
+    if load_state(name) is not None:
+        return
+    if manifest_exists(name):
+        raise AppError(f"another app already uses the name '{name}' (see ~/.config/services.d). Choose a different name")
+    d = Paths().app_dir(name)
+    # What a removed app leaves behind (its data, your secrets) is fine to reinstall over.
+    if d.exists() and any(child.name not in ("data", ".env") for child in d.iterdir()):
+        raise AppError(f"{d} already exists and wasn't made by homelab-app. Choose a different name or move it")
+
+
+def run_hooks(spec: dict, key: str, version: str) -> None:
+    for line in (spec.get("hooks") or {}).get(key, []):
+        cmd = expand(line, spec["name"], version)
+        step(f"hook: {cmd}")
+        ph = placeholders(spec["name"], version)
+        env = {"APP_NAME": ph["name"], "APP_DIR": ph["app_dir"], "APP_PROGRAM": ph["dir"],
+               "APP_DATA": ph["data_dir"], "APP_VERSION": version}
+        sh(["bash", "-c", cmd], env=env, cwd=Paths().app_dir(spec["name"]))
+
+
+def share_over_tailscale(spec: dict, st: dict) -> bool:
+    web = spec.get("web") or {}
+    if not web.get("port") or not web.get("share", True):
+        return False
+    if not tailscale_dns():
+        step("Tailscale isn't running; the app is reachable on this server only")
+        return False
+    port = web["port"]
+    step("sharing it on your Tailscale network (needs sudo)")
+    if sh(["sudo", "tailscale", "serve", "--bg", f"--https={port}", f"http://127.0.0.1:{port}"], check=False).returncode == 0:
+        st["served_port"] = port
+        return True
+    warn(f"couldn't share it over Tailscale; it still works at http://localhost:{port} on this server")
+    return False
+
+
+def wait_http(url: str, seconds: int = 30) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=3):
+                return True
+        except urllib.error.HTTPError:
+            return True  # something answered, even if not 200: the app is up
+        except (urllib.error.URLError, OSError):
+            time.sleep(2)
+    return False
+
+
+def health_path(spec: dict) -> str:
+    h = (spec.get("web") or {}).get("health", "/")
+    return h if h.startswith("/") or "://" in h else "/" + h
+
+
+def manifest_for(spec: dict, shared: bool) -> dict:
+    name, typ = spec["name"], spec["source"]["type"]
+    web = spec.get("web") or {}
+    fields: dict = {"description": spec.get("description", ""), "url": web_url(spec, shared)}
+    if web.get("port"):
+        h = health_path(spec)
+        if typ == "compose":
+            fields["healthUrl"] = h if "://" in h else f"http://{name}:{spec['source'].get('port', web['port'])}{h}"
+            fields["network"] = NETWORK
+        else:
+            fields["healthUrl"] = h if "://" in h else f"http://127.0.0.1:{web['port']}{h}"
+    if typ == "compose":
+        fields["container"] = name
+    elif spec.get("run"):
+        fields["unit"] = f"user:{unit_name(name)}"
+    return fields
+
+
+def install(arg: str) -> None:
+    spec, path = find_spec(arg)
+    name, typ = spec["name"], spec["source"]["type"]
+    say(f"Installing {name}")
+    check_needs(spec)
+    check_collision(spec)
+    p = Paths()
+    adopt_spec(spec, path)
+    st = load_state(name) or {"name": name, "type": typ, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    st["spec_path"] = str(path.resolve())
+    d = p.app_dir(name)
+    (d / "data").mkdir(parents=True, exist_ok=True)
+
+    changed = {"download": install_download, "compose": install_compose, "mise": install_mise, "apt": install_apt}[typ](spec, st)
+    version = st.get("version", "")
+    save_state(name, st)  # recorded early, so a failure later can still be removed cleanly
+
+    if spec.get("run"):
+        env = {k: expand(str(v), name, version) for k, v in (spec["run"].get("env") or {}).items()}
+        write_if_changed(d / "env", env_file_text(env), 0o600)
+        unit = p.units / unit_name(name)
+        unit_changed = write_if_changed(unit, unit_text(spec, version))
+        st["unit"] = unit_name(name)
+        save_state(name, st)
+        ensure_linger()
+        systemctl("daemon-reload")
+        systemctl("enable", unit_name(name), capture=True)
+        step("starting the service")
+        systemctl("restart" if (changed or unit_changed) else "start", unit_name(name))
+        ok("service running as " + unit_name(name))
+
+    if changed:
+        run_hooks(spec, "post_install", version)
+    shared = share_over_tailscale(spec, st)
+    write_manifest(name, manifest_for(spec, shared))
+    st["manifest"] = True
+    save_state(name, st)
+
+    web = spec.get("web") or {}
+    if web.get("port") and spec.get("run"):
+        url = f"http://127.0.0.1:{web['port']}{health_path(spec)}" if "://" not in health_path(spec) else health_path(spec)
+        step("waiting for it to answer")
+        if wait_http(url):
+            ok(f"answering at {web_url(spec, shared)}")
+        else:
+            warn(f"not answering at {url} yet. Look at: journalctl --user -u {unit_name(name)} -e")
+    ok(f"{name} {version} is installed")
+    for line in spec.get("notes", []):
+        print(f"    {_c('2', '•')} {expand(line, name, version)}")
+
+
+def update_one(name: str) -> None:
+    st = load_state(name)
+    if st is None:
+        raise AppError(f"{name} isn't installed")
+    spec, path = find_spec(st.get("spec_path") if Path(st.get("spec_path", "")).is_file() else name)
+    say(f"Updating {name}")
+    typ = spec["source"]["type"]
+    check_needs(spec)
+    before = st.get("version")
+    if typ == "compose":
+        step("pulling newer images")
+        compose(name, "pull", "--quiet", check=False)
+        compose(name, "up", "-d", "--remove-orphans", "--quiet-pull")
+        ok("up to date")
+        return
+    if typ == "mise":
+        sh([mise_path(), "upgrade", spec["source"]["tool"]])
+        ok("up to date")
+        return
+    if typ == "apt":
+        sh(["sudo", "apt-get", "install", "-y", "--only-upgrade", *spec["source"]["packages"]])
+        ok("up to date")
+        return
+    install(str(path))
+    if load_state(name) and load_state(name).get("version") != before:
+        ok(f"updated {before} → {load_state(name).get('version')}")
+
+
+def remove(name: str, purge: bool = False) -> None:
+    st = load_state(name)
+    if st is None:
+        raise AppError(f"{name} isn't installed (or wasn't installed by homelab-app)")
+    say(f"Removing {name}")
+    p = Paths()
+    d = p.app_dir(name)
+    spec = None
+    try:
+        spec = find_spec(st.get("spec_path") or name)[0]
+    except AppError:
+        warn("the spec is gone; removing from what was recorded")
+    if spec:
+        try:
+            run_hooks(spec, "pre_remove", st.get("version", ""))
+        except AppError as e:
+            warn(f"pre_remove hook failed: {e}")
+    if st.get("served_port"):
+        sh(["sudo", "tailscale", "serve", f"--https={st['served_port']}", "off"], check=False, capture=True)
+    if st.get("unit"):
+        systemctl("disable", "--now", st["unit"], check=False, capture=True)
+        (p.units / st["unit"]).unlink(missing_ok=True)
+        systemctl("daemon-reload", check=False, capture=True)
+        ok("service stopped and removed")
+    if st["type"] == "compose" and (d / "compose.yaml").is_file():
+        compose(name, "down", "--remove-orphans", check=False)
+        (d / "compose.yaml").unlink(missing_ok=True)
+        ok("containers removed")
+    for link in st.get("links", []):
+        Path(link).unlink(missing_ok=True)
+    if st.get("mise_tool") and have_mise():
+        sh([mise_path(), "unuse", "-g", st["mise_tool"]], check=False, capture=True)
+        ok(f"{st['mise_tool']} removed from mise")
+    if st.get("apt_packages"):
+        sh(["sudo", "apt-get", "remove", "-y", *st["apt_packages"]], check=False)
+        ok("apt packages removed (their settings stay)")
+    shutil.rmtree(d / "app", ignore_errors=True)
+    (d / "env").unlink(missing_ok=True)
+    (p.services_d / f"{name}.json").unlink(missing_ok=True)
+    state_file(name).unlink(missing_ok=True)
+    if purge:
+        shutil.rmtree(d, ignore_errors=True)
+        ok("data deleted too")
+    else:
+        try:
+            d.rmdir()
+        except OSError:
+            ok(f"your data is kept in {d / 'data'}")
+    print(f"  The spec stays in {p.specs}/{name}.toml; install again with: homelab-app install {name}")
+
+
+def have_mise() -> bool:
+    try:
+        mise_path()
+        return True
+    except AppError:
+        return False
+
+
+# ── Status and list ──────────────────────────────────────────────────────────
+def app_status(name: str) -> dict:
+    st = load_state(name)
+    info = {"name": name, "installed": st is not None, "state": "not installed", "version": "", "type": ""}
+    if st is None:
+        return info
+    info.update(version=st.get("version", ""), type=st.get("type", ""))
+    if st.get("unit"):
+        res = systemctl("is-active", st["unit"], check=False, capture=True)
+        info["state"] = (res.stdout or "").strip() or "unknown"
+    elif st.get("type") == "compose":
+        res = sh(["docker", "ps", "--filter", f"label=com.docker.compose.project={name}", "--format", "{{.Status}}"],
+                 check=False, capture=True)
+        out = (res.stdout or "").strip()
+        info["state"] = "active" if out and "Up" in out else "stopped"
+    else:
+        info["state"] = "installed"
+    return info
+
+
+def cmd_list(args: argparse.Namespace) -> None:
+    p = Paths()
+    rows: list[dict] = []
+    seen = set()
+    for name in installed_names():
+        rows.append({**app_status(name), "origin": "homelab-app"})
+        seen.add(name)
+    if p.specs.is_dir():
+        for f in sorted(p.specs.glob("*.toml")):
+            if f.stem not in seen:
+                rows.append({"name": f.stem, "state": "not installed", "version": "", "type": "", "origin": "homelab-app"})
+                seen.add(f.stem)
+    if p.services_d.is_dir():
+        for f in sorted(p.services_d.glob("*.json")):
+            if f.stem in seen:
+                continue
+            try:
+                desc = json.loads(f.read_text()).get("description", "")
+            except ValueError:
+                desc = ""
+            rows.append({"name": f.stem, "state": "installed", "version": "", "type": "", "origin": "setup", "description": desc})
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        print("No apps yet. Add one with: homelab-app add OWNER/REPO   (or an image, or a URL)")
+        return
+    print(f"{'APP':<20} {'STATE':<14} {'KIND':<9} {'VERSION':<14} FROM")
+    for r in rows:
+        color = "32" if r["state"] in ("active", "installed") else "2"
+        state = _c(color, r["state"].ljust(14))
+        print(f"{r['name']:<20} {state} {r['type'] or '-':<9} {(r['version'] or '-')[:13]:<14} {r['origin']}")
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    names = [args.name] if args.name else installed_names()
+    if not names:
+        print("Nothing installed with homelab-app.")
+        return 0
+    worst = 0
+    for n in names:
+        s = app_status(n)
+        good = s["state"] in ("active", "installed")
+        worst = max(worst, 0 if good else 1)
+        (ok if good else bad)(f"{n}: {s['state']} {s['version']}".rstrip())
+    return worst
+
+
+# ── Plan (what install would do) ─────────────────────────────────────────────
+def plan_lines(spec: dict) -> list[str]:
+    name, src, p = spec["name"], spec["source"], Paths()
+    d, typ = p.app_dir(name), src["type"]
+    out = [f"Create {d}/ (your data goes in {d}/data/ and is kept when you remove the app)"]
+    if typ == "download":
+        what = f"release {src['repo']} file '{src['asset']}'" if src.get("repo") else src["url"]
+        out.append(f"Download {what}; verify its checksum when one is published")
+        out.append(f"Unpack it into {d}/app/")
+        if src.get("bin"):
+            out.append("Add commands to ~/.local/bin: " + ", ".join(Path(b).name for b in src["bin"]))
+    elif typ == "compose":
+        out.append("Use " + (f"your compose file {src['file']}" if src.get("file") else f"a generated Compose file for {src['image']}") + f" in {d}/compose.yaml")
+        out.append(f"Create the Docker network '{NETWORK}' if missing, then docker compose up -d")
+    elif typ == "mise":
+        out.append(f"Install {src['tool']}@{src.get('version', 'latest')} with mise (global)")
+    elif typ == "apt":
+        out.append("apt-get install " + " ".join(src["packages"]) + " (uses sudo)")
+    if spec.get("run"):
+        out.append(f"Write {p.units / unit_name(name)} that runs: {expand(spec['run']['command'], name)}")
+        out.append("Enable and start it as a systemd user service (and enable linger so it survives logout)")
+    for line in (spec.get("hooks") or {}).get("post_install", []):
+        out.append(f"Run your hook: {line}")
+    web = spec.get("web") or {}
+    if web.get("port") and web.get("share", True):
+        out.append(f"Share port {web['port']} over Tailscale (HTTPS, tailnet only) when Tailscale is running")
+    out.append(f"Write the service manifest {p.services_d / (name + '.json')} so Dragonfly and homelab-status find it")
+    return out
+
+
+def cmd_plan(args: argparse.Namespace) -> None:
+    spec, path = find_spec(args.name)
+    print(f"{spec['name']} ({path}) would:")
+    for i, line in enumerate(plan_lines(spec), 1):
+        print(f"  {i}. {line}")
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    bad_count = 0
+    for f in args.files:
+        try:
+            spec = load_spec(Path(f))
+            ok(f"{f}: fine ({spec['name']}, {spec['source']['type']})")
+            for line in plan_lines(spec) if args.plan else []:
+                print(f"      {line}")
+        except AppError as e:
+            bad(str(e))
+            bad_count += 1
+    return 1 if bad_count else 0
+
+
+# ── Writing a spec: homelab-app add ──────────────────────────────────────────
+def toml_str(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+def render_spec(spec: dict) -> str:
+    out = [f"name = {toml_str(spec['name'])}"]
+    if spec.get("description"):
+        out.append(f"description = {toml_str(spec['description'])}")
+    for key in ("needs", "notes"):  # top-level keys must come before any [table]
+        if spec.get(key):
+            out.append(f"{key} = [" + ", ".join(toml_str(n) for n in spec[key]) + "]")
+    for section in ("source", "run", "web", "hooks"):
+        if not spec.get(section):
+            continue
+        out += ["", f"[{section}]"]
+        for k, v in spec[section].items():
+            if isinstance(v, bool):
+                out.append(f"{k} = {str(v).lower()}")
+            elif isinstance(v, int):
+                out.append(f"{k} = {v}")
+            elif isinstance(v, list):
+                out.append(f"{k} = [" + ", ".join(toml_str(x) for x in v) + "]")
+            elif isinstance(v, dict):
+                out.append(f"{k} = {{ " + ", ".join(f'{kk} = {toml_str(str(vv))}' for kk, vv in v.items()) + " }")
+            else:
+                out.append(f"{k} = {toml_str(v)}")
+    return "\n".join(out) + "\n"
+
+
+_SKIP_ASSET = re.compile(
+    r"(\.sha\d*|\.sig|\.asc|\.pem|\.sbom|\.txt|\.json|\.md|\.sh|\.intoto|\.pub|\.zsync|\.blockmap|\.yml|\.yaml"
+    r"|checksums?|sums|\.apk|\.msi|\.exe|\.dmg|\.pkg|\.deb|\.rpm|\.nupkg|\.whl|\.vsix)", re.I)
+_OTHER_OS = re.compile(r"(?<![a-z])(darwin|macos|mac|osx|apple|windows|win|win32|win64|freebsd|openbsd|netbsd|android|ios)(?![a-z])")
+# Words an asset name uses for an architecture, and the placeholder that stands for it.
+_TEMPLATE_WORDS = [("x86_64", "{arch_gnu}"), ("aarch64", "{arch_gnu}"), ("amd64", "{arch_deb}"),
+                   ("x64", "{arch}"), ("arm64", "{arch}")]
+
+
+def _has_word(name: str, words: list[str]) -> bool:
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", name) for w in words)
+
+
+def asset_candidates(assets: list[dict], arch: str) -> list[dict]:
+    """Release files that look like a Linux build for this CPU, best first."""
+    mine = _ARCH_WORDS["x64" if arch in ("x64", "x86_64", "amd64") else "arm64"]
+    theirs = _ARCH_WORDS["arm64" if mine is _ARCH_WORDS["x64"] else "x64"]
+    scored: list[tuple[int, dict]] = []
+    for a in assets:
+        n = a["name"].lower()
+        if _SKIP_ASSET.search(n) and not n.endswith(".appimage"):
+            continue
+        if _has_word(n, theirs) or _OTHER_OS.search(n):
+            continue
+        score = (3 if "linux" in n else 0) + (3 if _has_word(n, mine) else 0)
+        if score < 3:
+            continue
+        if n.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".zip")):
+            score += 2
+        elif n.endswith(".appimage"):
+            score += 1
+        if "musl" in n:
+            score -= 1
+        scored.append((score, a))
+    scored.sort(key=lambda t: -t[0])  # stable: the release's own order breaks ties
+    return [a for _, a in scored]
+
+
+def templatize_asset(filename: str, tag: str) -> str:
+    """app-v1.2-linux-x86_64.tar.gz → app-*-linux-{arch_gnu}.tar.gz"""
+    out = filename
+    for version in (tag, tag.lstrip("v")):
+        if version and version in out:
+            out = out.replace(version, "*")
+            break
+    for word, placeholder in _TEMPLATE_WORDS:
+        out = re.sub(rf"(?<![A-Za-z0-9]){word}(?![A-Za-z0-9])", placeholder, out, flags=re.I)
+    return out
+
+
+def ask(prompt: str, default: str = "", assume_yes: bool = False) -> str:
+    if assume_yes or not sys.stdin.isatty():
+        return default
+    shown = f" [{default}]" if default else ""
+    try:
+        reply = input(f"  {prompt}{shown}: ").strip()
+    except EOFError:
+        return default
+    return reply or default
+
+
+def confirm(prompt: str, default: bool, assume_yes: bool) -> bool:
+    if assume_yes or not sys.stdin.isatty():
+        return default
+    reply = ask(prompt + (" (Y/n)" if default else " (y/N)")).lower()
+    return default if not reply else reply.startswith("y")
+
+
+MISE_PREFIXES = ("npm:", "pipx:", "cargo:", "go:", "github:", "ubi:", "aqua:", "gem:", "dotnet:")
+
+
+def guess_source(src: str) -> tuple[str, str]:
+    """('github', 'owner/repo') | ('image', ref) | ('url', url) | ('mise', tool) | ('apt', pkg)"""
+    m = re.match(r"^(?:https?://)?(?:www\.)?github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?(?:/.*)?$", src)
+    if m:
+        return "github", m.group(1)
+    if src.startswith(("https://", "http://")):
+        return "url", src
+    if src.startswith("apt:"):
+        return "apt", src[4:]
+    if src.startswith(MISE_PREFIXES):
+        return "mise", src
+    if src.startswith(("docker.io/", "ghcr.io/", "quay.io/", "lscr.io/", "docker:")):
+        return "image", src.removeprefix("docker:")
+    if re.match(r"^[\w.-]+/[\w.-]+$", src) and ":" not in src:
+        return "github", src
+    if re.match(r"^[\w./-]+:[\w.-]+$", src) or re.match(r"^[a-z0-9][a-z0-9._-]*$", src):
+        return "image", src
+    raise AppError(f"can't tell what '{src}' is. Use OWNER/REPO, a github.com URL, a Docker image (name:tag), a https:// download, npm:NAME, or apt:NAME")
+
+
+def cmd_add(args: argparse.Namespace) -> None:
+    kind, ref = guess_source(args.source)
+    yes = args.yes
+    spec: dict = {"source": {}}
+    default_name = re.sub(r"[^a-z0-9-]+", "-", ref.rsplit("/", 1)[-1].split(":")[0].lower()).strip("-") or "app"
+    say(f"Adding {ref}")
+    native = False
+    if kind == "github":
+        step("looking at the latest release")
+        rel = github_release(ref)
+        tag = rel.get("tag_name", "")
+        arch = arch_names()[0]
+        cands = asset_candidates(rel.get("assets", []), arch)
+        if not cands:
+            names = ", ".join(a["name"] for a in rel.get("assets", [])[:10]) or "no files"
+            raise AppError(f"no Linux {arch} file found in {ref} {tag} (it has: {names}). Is there a Docker image? Try: homelab-app add IMAGE")
+        pick = cands[0]
+        if len(cands) > 1 and not yes and sys.stdin.isatty():
+            print("  Several files fit:")
+            for i, a in enumerate(cands[:6], 1):
+                print(f"    {i}. {a['name']}")
+            choice = ask("Which one?", "1")
+            pick = cands[min(max(int(choice), 1), len(cands[:6])) - 1] if choice.isdigit() else cands[0]
+        ok(f"using {pick['name']} ({tag})")
+        spec["source"] = {"type": "download", "repo": ref, "asset": templatize_asset(pick["name"], tag)}
+        spec["description"] = ""
+        native = True
+    elif kind == "url":
+        spec["source"] = {"type": "download", "url": ref}
+        native = True
+    elif kind == "image":
+        spec["source"] = {"type": "compose", "image": ref}
+    elif kind == "mise":
+        spec["source"] = {"type": "mise", "tool": ref}
+        native = True
+    elif kind == "apt":
+        spec["source"] = {"type": "apt", "packages": [ref]}
+        native = True
+
+    spec["name"] = args.name or ask("Name for this app", default_name, yes)
+    spec["description"] = args.description or ask("One-line description", spec.get("description") or "", yes)
+    port = args.port
+    if kind == "image":
+        cport = ask("Port the app listens on inside the container (empty if none)", str(port or ""), yes)
+        if cport.isdigit():
+            spec["source"]["port"] = int(cport)
+            vols = ask("Folder inside the container for its data (empty if none)", "", yes)
+            if vols:
+                spec["source"]["volumes"] = [f"{{data_dir}}:{vols}"]
+            port = int(ask("Port to open on this server", cport, yes))
+    elif native:
+        command = args.command
+        if command is None:
+            command = ask("Command that runs it as a service (empty = just install files)", "", yes)
+        if command:
+            spec["run"] = {"command": command}
+            if port is None:
+                p_in = ask("Port it listens on (empty if none)", "", yes)
+                port = int(p_in) if p_in.isdigit() else None
+    if port:
+        spec["web"] = {"port": port}
+        if args.no_share:
+            spec["web"]["share"] = False
+    errs = validate(spec, spec["name"])
+    if errs:
+        raise AppError("the spec isn't valid yet:\n    " + "\n    ".join(errs))
+    dest = Paths().specs / f"{spec['name']}.toml"
+    if dest.exists() and not confirm(f"{dest} exists. Overwrite?", False, yes):
+        raise AppError("kept the existing spec")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(render_spec(spec))
+    ok(f"spec written: {dest}")
+    print()
+    for line in render_spec(spec).splitlines():
+        print(f"    {_c('2', line)}")
+    print()
+    if args.install or confirm("Install it now?", False, False):
+        install(str(dest))
+    else:
+        print(f"  Edit it if you like, then: homelab-app plan {spec['name']}  and  homelab-app install {spec['name']}")
+
+
+def cmd_update(args: argparse.Namespace) -> None:
+    names = [args.name] if args.name else installed_names()
+    if not names:
+        print("Nothing installed with homelab-app.")
+    for n in names:
+        update_one(n)
+
+
+# ── Command line ─────────────────────────────────────────────────────────────
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="homelab-app", description=__doc__.split("\n\n")[0],
+                                 epilog="Spec format and examples: docs/apps.md")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+
+    s = sub.add_parser("add", help="write a spec for a GitHub repo, Docker image or download URL")
+    s.add_argument("source", help="OWNER/REPO, github.com URL, image:tag, https:// URL, npm:NAME or apt:NAME")
+    s.add_argument("--name")
+    s.add_argument("--description")
+    s.add_argument("--command", help="command that runs it as a service (native apps)")
+    s.add_argument("--port", type=int)
+    s.add_argument("--no-share", action="store_true", help="don't share its port over Tailscale")
+    s.add_argument("--install", action="store_true", help="install right away")
+    s.add_argument("-y", "--yes", action="store_true", help="don't ask; use the defaults")
+    s.set_defaults(fn=cmd_add)
+
+    s = sub.add_parser("list", help="every app on this server")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_list)
+
+    s = sub.add_parser("install", help="install or re-apply an app (NAME or a .toml file)")
+    s.add_argument("name")
+    s.set_defaults(fn=lambda a: install(a.name))
+
+    s = sub.add_parser("update", help="update one app, or all")
+    s.add_argument("name", nargs="?")
+    s.set_defaults(fn=cmd_update)
+
+    s = sub.add_parser("remove", help="remove an app; its data stays unless --purge")
+    s.add_argument("name")
+    s.add_argument("--purge", action="store_true", help="also delete its data")
+    s.set_defaults(fn=lambda a: remove(a.name, a.purge))
+
+    s = sub.add_parser("status", help="is it running?")
+    s.add_argument("name", nargs="?")
+    s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("plan", help="show what install would do")
+    s.add_argument("name")
+    s.set_defaults(fn=cmd_plan)
+
+    s = sub.add_parser("check", help="check spec files for mistakes")
+    s.add_argument("files", nargs="+")
+    s.add_argument("--plan", action="store_true", help="also show what each would do")
+    s.set_defaults(fn=cmd_check)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    if os.geteuid() == 0:
+        print("homelab-app: run it as your normal user, not root (apps run as you; it uses sudo where needed)", file=sys.stderr)
+        return 1
+    args = build_parser().parse_args(argv)
+    try:
+        return args.fn(args) or 0
+    except AppError as e:
+        bad(str(e))
+        return 1
+    except KeyboardInterrupt:
+        print()
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
