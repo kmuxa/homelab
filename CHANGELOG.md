@@ -7,6 +7,12 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.0.1 — 2026-12-19
+
+- `./install.sh --telegram` now links to your new bot and waits up to a minute for
+  your message, rather than checking once when you press Enter. It makes clear the
+  message is sent in the Telegram app, and shows Telegram's error if there is one.
+
 ## 2.0.0 — 2026-12-19
 
 - Dozzle has moved behind Dragonfly's Google login, at `<your Dragonfly address>/logs/`.

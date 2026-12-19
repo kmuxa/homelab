@@ -202,17 +202,32 @@ telegram_setup() {
 In Telegram, message @BotFather, send /newbot and copy the token it gives you.
 (Press Enter to skip; run "./install.sh --telegram" later.)
 MSG
-  local token chat reply
+  local token chat="" reply bot
   read -rsp "Bot token (hidden): " token || return 0
   echo
   [[ -n $token ]] || { step "skipped"; return 0; }
   [[ $token =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { warn "that doesn't look like a bot token; skipped"; return 0; }
   reply=$(telegram_api "$token" getMe) || reply=""
   [[ $reply == *'"ok":true'* ]] || { warn "Telegram rejected the token; skipped"; return 0; }
-  read -rp "Now send your new bot any message, then press Enter. " || return 0
-  reply=$(telegram_api "$token" getUpdates) || reply=""
-  chat=$(grep -o '"chat":{"id":-\?[0-9]*' <<<"$reply" | tail -1 | grep -o -- '-\?[0-9]*$') || true
-  [[ -n $chat ]] || { warn 'no message found. Run "./install.sh --telegram" to try again.'; return 0; }
+  bot=$(grep -o '"username":"[^"]*"' <<<"$reply" | head -1 | cut -d'"' -f4) || true
+  printf '\nIn the Telegram app (not here), open %s, press Start or send it any message.\n' \
+    "${bot:+https://t.me/$bot}${bot:-your new bot}"
+  printf 'Waiting up to a minute for it (Ctrl-C to stop)'
+  # Long polling: each call waits up to 15 seconds for a message to arrive.
+  for _ in 1 2 3 4; do
+    reply=$(telegram_api "$token" getUpdates -m 25 --data timeout=15) || reply=""
+    chat=$(grep -o '"chat":{"id":-\?[0-9]*' <<<"$reply" | tail -1 | grep -o -- '-\?[0-9]*$') || true
+    [[ -z $chat && $reply == *'"ok":true'* ]] || break
+    printf '.'
+  done
+  echo
+  if [[ -z $chat ]]; then
+    if [[ $reply == *'"ok":false'* ]]; then
+      warn "Telegram said: $(grep -o '"description":"[^"]*"' <<<"$reply" | cut -d'"' -f4)"
+    fi
+    warn 'no message reached the bot. Run "./install.sh --telegram" to try again.'
+    return 0
+  fi
   reply=$(telegram_api "$token" sendMessage --data-urlencode "chat_id=$chat" \
     --data-urlencode "text=$HOST: Telegram alerts are connected") || reply=""
   [[ $reply == *'"ok":true'* ]] || { warn "the test message failed; skipped"; return 0; }
