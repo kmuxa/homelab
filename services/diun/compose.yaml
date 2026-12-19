@@ -13,8 +13,8 @@ services:
     volumes:
       - ./data:/data
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    labels:                      # Dragonfly may stop, start and restart it
-      dragonfly.control: "true"
+    labels:                      # a monitoring tool may stop, start and restart it
+      svc.control: "true"
     networks: [homelab]
     mem_limit: 128m
     cpus: 0.5

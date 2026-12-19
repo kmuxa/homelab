@@ -10,6 +10,8 @@ CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/homelab-dev
 CODE_DIR=$HOME/code
 MISE=$BIN_DIR/mise
+# Service manifests: one JSON file per installed service, for monitoring tools.
+SERVICES_D=${SERVICES_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/services.d}
 
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
   C_OK=$'\e[32m' C_WARN=$'\e[33m' C_FAIL=$'\e[31m' C_BOLD=$'\e[1m' C_DIM=$'\e[2m' C_REV=$'\e[7m' C_OFF=$'\e[0m'
@@ -67,6 +69,36 @@ load_settings() {
   AI_CLIS=${AI_CLIS:-claude codex opencode}
   LEAD_CHECK_EVERY=${LEAD_CHECK_EVERY:-3min}
 }
+
+# JSON string, quoted and escaped.
+json_str() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
+
+# Describe a service this setup installed, so a monitoring tool watches it:
+#   manifest_set ID key value [key value...]   e.g. unit user:x.service healthUrl http://127.0.0.1:1/
+# Keys follow the service manifest format (docs/services.md, "Service manifests");
+# blank values are left out, and true/false are written as JSON booleans.
+manifest_set() {
+  local id=$1 body file tmp
+  shift
+  body="{\"schema\": 1, \"id\": $(json_str "$id")"
+  while (($# >= 2)); do
+    case $2 in
+      "") ;;
+      true | false) body+=", \"$1\": $2" ;;
+      *) body+=", \"$1\": $(json_str "$2")" ;;
+    esac
+    shift 2
+  done
+  body+="}"
+  mkdir -p "$SERVICES_D"
+  file="$SERVICES_D/$id.json"
+  [[ -f $file && $(<"$file") == "$body" ]] && return 0
+  tmp=$(mktemp "$file.XXXXXX")
+  printf '%s\n' "$body" >"$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$file"
+}
+manifest_del() { rm -f "${SERVICES_D:?}/${1:?}.json"; }
 
 # Run mise by its full path: it may not be on PATH yet in this shell.
 mise_run() { "$MISE" "$@"; }

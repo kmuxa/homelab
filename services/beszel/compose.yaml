@@ -1,5 +1,5 @@
-# No dragonfly.control labels: Dragonfly links to Beszel for metrics, so
-# stopping the hub or agent from there would cut off what it shows.
+# svc.control: protect keeps monitoring tools from stopping the hub or agent:
+# their metrics links lead here, so stopping it would cut off what they show.
 services:
   beszel:
     image: henrygd/beszel:0.21
@@ -12,6 +12,8 @@ services:
     volumes:
       - ./data:/beszel_data
       - ./socket:/beszel_socket
+    labels:
+      svc.control: protect
     networks: [homelab]
     mem_limit: 256m
     cpus: 1
@@ -31,6 +33,8 @@ services:
       - ./agent_data:/var/lib/beszel-agent
       - ./socket:/beszel_socket
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      svc.control: protect
     mem_limit: 128m
     cpus: 0.5
     security_opt: ["no-new-privileges:true"]

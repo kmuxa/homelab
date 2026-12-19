@@ -39,36 +39,48 @@ Run these in `~/apps/homelab/services` on the server:
 | `./install.sh --telegram` | sets up or changes Telegram alerts |
 | `./install.sh --no-serve …` | skips sharing over Tailscale |
 
-## Uptime checks: Dragonfly
+## Service manifests: what monitoring tools watch
 
-Uptime checks and their alerts live in Dragonfly ([`kmuxa/dragonfly-public`](https://github.com/kmuxa/dragonfly-public)), the separate monitoring and observability stack, not in this repository. The home lab tells Dragonfly what to watch: every install, update and remove rewrites `services/monitoring.json`, so a newly installed app is picked up without any further step. It lists each installed app with its health check address on the `homelab` Docker network and its web page, plus a check of the server's own internet connection (a DNS lookup through 1.1.1.1). It holds no secrets.
+Uptime checks and their alerts belong to a separate monitoring tool, not this repository. Any tool
+that reads service manifests picks up what the home lab installs. Every install, update and remove
+writes one JSON file per installed app to `~/.config/services.d/` (`SERVICES_DIR` to change it), and
+deletes the file of an app that's gone, so a new app is watched without any further step. The dev
+setup does the same for what it installs: T3 Code (a systemd user service on `127.0.0.1:3773`), the
+lead agent's timer, and redroid (started on demand, so it's listed but never alerts). Files that
+other installers put in the folder are left alone. The files hold no secrets.
 
 ```json
-{
-  "schema": 1,
-  "host": "homelab",
-  "tailnetName": "homelab.example.ts.net",
-  "network": "homelab",
-  "generatedAt": "2026-12-18T19:00:36Z",
-  "services": [
-    {"id": "beszel", "description": "Server and container monitoring with history", "port": 8090,
-     "url": "https://homelab.example.ts.net:8090", "healthUrl": "http://beszel:8090/api/health"}
-  ],
-  "checks": [
-    {"id": "internet", "type": "dns", "server": "1.1.1.1", "queryName": "example.com", "queryType": "A"}
-  ]
-}
+{"schema": 1, "id": "beszel", "description": "Server and container monitoring with history",
+ "url": "https://homelab.example.ts.net:8090", "healthUrl": "http://beszel:8090/api/health",
+ "network": "homelab", "role": "metrics"}
 ```
 
-`healthUrl` is empty for an app without a web page (Diun), and `url` is `http://localhost:PORT` when Tailscale isn't in use. A check that uses `healthUrl` must run in a container on the `homelab` network.
+| Key | Meaning |
+|---|---|
+| `schema`, `id` | always `1`, and the app's name |
+| `description`, `url` | what it is, and its web page (`http://localhost:PORT` when Tailscale isn't in use) |
+| `healthUrl` | answers 200 when the app is up. Container apps use their address on the `homelab` Docker network, so a check must run in a container on that network; native services use `127.0.0.1` |
+| `network` | the Docker network `healthUrl` resolves on |
+| `unit` | a systemd unit that must be active, such as `user:t3code.service` |
+| `container` | the container it runs as, when that differs from `id` (redroid) |
+| `role` | `metrics` (Beszel) or `logs` (Dozzle): links a monitoring tool may show next to each container |
+| `alert` | `false` when it should never alert |
+
+Diun has no `healthUrl`, because it has no web page. Older versions wrote a single
+`services/monitoring.json` instead; `install.sh` deletes it.
 
 Older versions installed Gatus here. If it is still running, `./install.sh --list` says so; remove it with `./install.sh --remove gatus` (its data stays in `services/gatus`).
 
-## Stopping apps from Dragonfly
+## Labels for monitoring tools
 
-Dragonfly's **Top consumers** list shows the apps using the most memory and CPU, and can stop, start and restart them to free memory. It only touches containers labelled `dragonfly.control=true`. Here that's imgproxy, Dozzle, Diun and Backrest. Each label also carries `dragonfly.url`, the app's web page, which `install.sh` writes to the app's `.env` as `WEB_URL`. While an app is stopped from Dragonfly, its uptime checks pause, so it sends no alerts. Starting it again resumes them. Stopping Backrest pauses its scheduled backups too.
+Monitoring tools that can stop, start and restart containers to free memory read these labels.
+`svc.control: "true"` marks an app as safe to stop and keeps it listed while it is stopped: here
+that's imgproxy, Dozzle, Diun, Backrest and redroid. `svc.url` is the app's web page, which
+`install.sh` writes to the app's `.env` as `WEB_URL`. Stopping Backrest pauses its scheduled backups too.
 
-Two apps are left out on purpose. AdGuard Home is out because stopping it takes DNS away from every device that uses it. Beszel is out because Dragonfly's metrics links lead to it. Apps installed before the labels existed get them with `./install.sh --update`. What Dragonfly needs on its side is in its `deploy/homelab/README.md`.
+`svc.control: protect` keeps two apps from ever being stopped that way. AdGuard Home has it because
+stopping it takes DNS away from every device that uses it. Beszel's hub and agent have it because
+metrics links lead to them. Apps installed before the labels existed get them with `./install.sh --update`.
 
 ## App notes
 
@@ -96,7 +108,7 @@ After install, open its page, create your account, click **Add System**, choose 
 
 **Sign in with Google** instead of a password:
 
-1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create an OAuth client of type *Web application*. You can also add the redirect URL to the client Dragonfly already uses. Add `https://SERVER.TAILNET.ts.net:8090/api/oauth2-redirect` as an authorised redirect URI, using Beszel's own address.
+1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create an OAuth client of type *Web application*. You can also add the redirect URL to an OAuth client you already use. Add `https://SERVER.TAILNET.ts.net:8090/api/oauth2-redirect` as an authorised redirect URI, using Beszel's own address.
 2. Open Beszel's admin page at `/_/` and log in. In *Settings*, turn off *Hide collection create and edit controls*. Edit the `users` collection: on its *Options* tab, turn on OAuth2, add Google with the client ID and secret, and save. Turn the setting you changed back on.
 3. Log out of Beszel and sign in with Google, using the Google account with the same email as your Beszel user. New users aren't created automatically, so only existing users can sign in.
 4. Once that works, turn password login off:
@@ -117,7 +129,7 @@ It sees the whole `services` folder as `/userdata`. Back it up to *another* mach
 
 ## Telegram alerts (optional)
 
-The installer offers to connect a Telegram bot the first time you install an app that can send alerts. Create one by messaging [@BotFather](https://t.me/BotFather) with `/newbot`, then paste the token. The installer finds your chat ID by itself, sends a test message, and keeps both in `services/telegram.env` (mode 600). Diun is configured automatically. Uptime alerts come from Dragonfly, which can use the same bot. Beszel and Backrest keep their settings in their own databases, so they need one manual step each. The installer prints the steps with your bot token, chat ID and a `telegram://…` link:
+The installer offers to connect a Telegram bot the first time you install an app that can send alerts. Create one by messaging [@BotFather](https://t.me/BotFather) with `/newbot`, then paste the token. The installer finds your chat ID by itself, sends a test message, and keeps both in `services/telegram.env` (mode 600). Diun is configured automatically. Uptime alerts come from your monitoring tool, which can use the same bot. Beszel and Backrest keep their settings in their own databases, so they need one manual step each. The installer prints the steps with your bot token, chat ID and a `telegram://…` link:
 
 - **Beszel:** *Settings → Notifications → Add URL*, paste the link, then click the bell next to your system to pick which alerts you want. Beszel only accepts links in this format; it is how Beszel sends to Telegram.
 - **Backrest:** add a hook to your plan or repository and tick the error conditions. If your version lists a **Telegram** hook type, use it with the token and chat ID. Otherwise choose **Shoutrrr** and paste the link.
@@ -147,6 +159,6 @@ Create `services/APP/compose.yaml` following the pattern of the others:
 - publish ports as `127.0.0.1:PORT:PORT`;
 - join the external `homelab` network;
 - set `mem_limit`, `cpus` and `security_opt: ["no-new-privileges:true"]`;
-- if it is safe to stop when the server needs memory, add the labels `dragonfly.control: "true"` and `dragonfly.url: ${WEB_URL:-}`, as imgproxy does ([Stopping apps from Dragonfly](#stopping-apps-from-dragonfly)).
+- if it is safe to stop when the server needs memory, add the labels `svc.control: "true"` and `svc.url: ${WEB_URL:-}`, as imgproxy does ([Labels for monitoring tools](#labels-for-monitoring-tools)).
 
-`homelab-status` reports on it automatically. Start it with `docker compose up -d` in its folder. To give it a menu entry, and have Dragonfly check it, add a line to the `APPS` list in `install.sh`, ending with its health check address on the `homelab` network (or `-` if it has none).
+`homelab-status` reports on it automatically. Start it with `docker compose up -d` in its folder. To give it a menu entry and a [service manifest](#service-manifests-what-monitoring-tools-watch), add a line to the `APPS` list in `install.sh`, ending with its health check address on the `homelab` network (or `-` if it has none).

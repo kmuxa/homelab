@@ -192,7 +192,7 @@ cd ~/code/NAME && git clone git@github.com:OWNER/REPO.git
 ```
 
 Then add the folder as a project in T3 ([section 4](#4-your-phone-t3-code)).
-Keep the server's own running checkouts (`~/apps/homelab`, Dragonfly) out of
+Keep the server's own running checkouts (`~/apps/homelab`, a monitoring stack) out of
 `~/code`: agents work and make worktrees there, and the live setup shouldn't be
 their workspace. To work on one of those repositories, clone it a second time
 into `~/code/NAME/`. Outside `~/code/NAME/`,

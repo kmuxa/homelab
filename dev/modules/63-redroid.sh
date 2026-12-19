@@ -22,13 +22,19 @@ mod_check() {
 mod_install() {
   "${COMPOSE[@]}" pull --quiet
   "${COMPOSE[@]}" create
+  # Started on demand (restart: "no"), so it is listed but never alerts.
+  manifest_set android description "redroid: Android in a container, started when needed" container redroid
   ok "created (not started). Use it with:"
   hint "docker compose -f $DEV_DIR/redroid/compose.yaml start && adb connect 127.0.0.1:5555"
   hint "stop it when done to free its RAM: docker compose -f $DEV_DIR/redroid/compose.yaml stop"
   return 0
 }
 mod_update() { "${COMPOSE[@]}" pull --quiet && "${COMPOSE[@]}" create --force-recreate; }
-mod_remove() { "${COMPOSE[@]}" down; hint "its data volume is kept (docker volume rm redroid_redroid-data)"; }
+mod_remove() {
+  "${COMPOSE[@]}" down
+  manifest_del android
+  hint "its data volume is kept (docker volume rm redroid_redroid-data)"
+}
 mod_status() {
   docker ps -a --format '{{.Names}} {{.State}}' 2>/dev/null | awk '$1 == "redroid" {print "redroid " $2; f = 1} END {exit !f}'
 }

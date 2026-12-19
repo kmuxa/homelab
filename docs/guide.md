@@ -688,7 +688,7 @@ working there. To move it (apps, data and settings included):
 ```
 
 It stops the containers that use the folder (your apps, and others that mount
-it, such as Dragonfly), moves the folder, records the new place
+it, such as a monitoring stack), moves the folder, records the new place
 (`homelab_dir`, `/etc/homelab/homelab.conf`, other Compose projects' `.env`
 files that named the old path), repairs the dev setup if it is installed, and
 starts everything again. AdGuard's DNS is down for that minute. If it stops
