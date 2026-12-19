@@ -560,6 +560,9 @@ browser, including your phone's.
 
 ## 10. Add your own module
 
+A module is for a developer tool. To run an app 24/7 (a bot runner, a web app), use
+[`homelab-app`](apps.md) instead: it takes a short description file, not a script.
+
 Copy [`dev/modules/_template.sh`](../dev/modules/_template.sh) to
 `dev/modules.local/NN-name.sh`. That folder is ignored by Git, so your modules
 survive `git pull`. Fill in the header (`desc`, `default`, `needs`, `size`) and

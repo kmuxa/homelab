@@ -115,6 +115,9 @@ AGENTS.md                rules for coding agents (CLAUDE.md points to it)
 CHANGELOG.md             what each version changed
 bin/homelab-status       the status checker
 bin/homelab-move         moves the checkout, with its apps and data, to another folder
+bin/homelab-app          installs your own apps from a short description file (docs/apps.md)
+apps/examples/           example descriptions for homelab-app
+tests/                   tests for homelab-app (python3 -m unittest discover -s tests)
 ansible/                 the playbook: one role per guide section
   site.yml               the order of the roles
   group_vars/all.yml     every setting and its default
@@ -129,6 +132,7 @@ dev/                     optional dev setup: setup.sh, one script per module,
 docs/
   guide.md               the step-by-step guide
   services.md            the apps
+  apps.md                your own apps: homelab-app and its description files
   dev.md                 software development: agents, phone, accounts, Android, iOS
   troubleshooting.md     common problems and fixes
 ```

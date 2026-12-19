@@ -1,9 +1,12 @@
 ---
-- name: Install the homelab-status command
+- name: Install the homelab-status and homelab-app commands
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../bin/homelab-status"
-    dest: /usr/local/bin/homelab-status
+    src: "{{ playbook_dir }}/../bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
     mode: "0755"
+  loop:
+    - homelab-status
+    - homelab-app
 
 - name: Create the settings folder
   ansible.builtin.file:
