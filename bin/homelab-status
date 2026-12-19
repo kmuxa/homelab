@@ -233,6 +233,14 @@ check_resources() {
   fi
   [[ -z $other ]] || report info "Other swap" "$other"
 
+  if systemctl is-active --quiet earlyoom 2>/dev/null; then
+    report ok "Out-of-memory guard" "earlyoom running"
+  elif systemctl is-active --quiet systemd-oomd 2>/dev/null; then
+    report ok "Out-of-memory guard" "systemd-oomd running"
+  else
+    report warn "Out-of-memory guard" "none: a runaway build can stall the server" "see docs/guide.md, section Tuning"
+  fi
+
   local size used pctd mount
   while read -r _ size used _ pctd mount; do
     pctd=${pctd%\%}

@@ -63,6 +63,14 @@ docker_log_max_file: 3
 # ── Tuning (role: tuning) ─────────────────────────────────────────────────
 zram_enabled: true
 zram_size: "min(ram / 2, 4096)"     # MB; zram-generator expression
+earlyoom_enabled: true      # end the biggest program before memory runs out (skipped if systemd-oomd runs)
+# Act below 5% free memory AND 10% free swap; log memory hourly. Builds and
+# emulators go first; what keeps the server reachable is spared. No quotes:
+# systemd splits these at spaces and passes them on as they are.
+earlyoom_args: >-
+  -m 5 -s 10 -r 3600
+  --prefer ^(java|cc1|cc1plus|compile|ld|rustc|qemu-system-.*)$
+  --avoid ^(sshd|tailscaled|dockerd|containerd|containerd-shim|systemd|systemd-.*|init)$
 journald_max_use: 200M
 remove_snapd: true          # only removed when no snaps of your own are installed
 disable_services: [multipathd.service, multipathd.socket, ModemManager.service]

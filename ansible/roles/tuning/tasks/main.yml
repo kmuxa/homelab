@@ -59,6 +59,49 @@
             daemon_reload: true
           when: not ansible_check_mode or 'systemd-zram-generator' in ansible_facts.packages   # --check: not installed yet
 
+# Apps have their own memory limits; builds and other work outside containers
+# don't. earlyoom ends the biggest one before memory runs out and the server
+# stops responding (SSH included).
+- name: Early out-of-memory guard (earlyoom)
+  when: earlyoom_enabled | bool
+  block:
+    - name: Check whether systemd-oomd already guards memory
+      ansible.builtin.command: systemctl is-active systemd-oomd.service
+      register: tuning_oomd
+      changed_when: false
+      check_mode: false   # only reads, so safe to run in --check mode
+      failed_when: false
+
+    - name: Note that earlyoom was skipped
+      ansible.builtin.set_fact:
+        homelab_notes: "{{ homelab_notes + ['earlyoom was skipped: systemd-oomd already guards memory.'] }}"
+      when: tuning_oomd.stdout == 'active'
+
+    - name: Set up earlyoom
+      when: tuning_oomd.stdout != 'active'
+      block:
+        - name: Install earlyoom
+          ansible.builtin.apt:
+            name: earlyoom
+            state: present
+            install_recommends: false
+
+        - name: Configure earlyoom
+          ansible.builtin.copy:
+            dest: /etc/default/earlyoom
+            mode: "0644"
+            content: |
+              # Managed by the home lab setup (earlyoom_args).
+              EARLYOOM_ARGS="{{ earlyoom_args }}"
+          register: tuning_earlyoom
+
+        - name: Start earlyoom
+          ansible.builtin.systemd_service:
+            name: earlyoom
+            enabled: true
+            state: "{{ 'restarted' if tuning_earlyoom is changed else 'started' }}"
+          when: not ansible_check_mode or 'earlyoom' in ansible_facts.packages   # --check: not installed yet
+
 - name: Create the journal settings folder
   ansible.builtin.file:
     path: /etc/systemd/journald.conf.d

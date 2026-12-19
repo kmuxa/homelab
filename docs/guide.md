@@ -575,6 +575,17 @@ zramctl                                  # lists /dev/zram0
 ```
 The first line only installs something on cloud and minimal kernels, which keep zram in a separate package.
 
+**An early out-of-memory guard (earlyoom).** Apps have memory limits, but builds and other work outside containers don't. When memory and swap are nearly gone, earlyoom ends the biggest program, preferring compilers, Java (Gradle) and emulators, and sparing SSH, Tailscale and Docker. Without it, the server stalls before the kernel's own out-of-memory killer acts, and SSH stops responding. Skip this if `systemctl is-active systemd-oomd` prints `active`.
+
+**▶ SERVER** · paste the whole block
+```bash
+sudo apt install -y --no-install-recommends earlyoom
+printf 'EARLYOOM_ARGS="%s"\n' '-m 5 -s 10 -r 3600 --prefer ^(java|cc1|cc1plus|compile|ld|rustc|qemu-system-.*)$ --avoid ^(sshd|tailscaled|dockerd|containerd|containerd-shim|systemd|systemd-.*|init)$' | sudo tee /etc/default/earlyoom
+sudo systemctl enable earlyoom && sudo systemctl restart earlyoom
+journalctl -u earlyoom -n 5 --no-pager    # shows the limits it uses
+```
+It acts when free memory is under 5% and free swap is under 10%. `journalctl -u earlyoom` shows what it ended, if anything.
+
 **Cap the system log** at 200 MB:
 
 **▶ SERVER** · one line at a time

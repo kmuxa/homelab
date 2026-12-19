@@ -21,7 +21,7 @@ Either way, `homelab-status` checks the server at any time and tells you what's 
 | Firewall | ufw blocking all incoming connections except SSH and Tailscale | `firewall_*` |
 | Remote access | [Tailscale](https://tailscale.com), so no router ports are opened | `tailscale_*` |
 | Docker | from Docker's repository, small rotated logs, live restore, ports private by default | `docker_*` |
-| Tuning | compressed swap (zram), capped logs, unneeded services off | `zram_*`, `journald_max_use`, … |
+| Tuning | compressed swap (zram), an early out-of-memory guard (earlyoom), capped logs, unneeded services off | `zram_*`, `earlyoom_*`, `journald_max_use`, … |
 | Status | the `homelab-status` command | — |
 | Apps | optional apps installed from a menu: ad-blocking DNS, monitoring, logs, backups… | [docs/services.md](docs/services.md) |
 | Development | optional: AI coding agents (Claude Code, Codex, opencode) you drive from your phone with T3 Code, a lead agent that keeps them moving, several git and AI accounts, and toolchains for Android, Kotlin Multiplatform, Go and web (iOS on your Mac) | `dev_enabled`, then [docs/dev.md](docs/dev.md) |
