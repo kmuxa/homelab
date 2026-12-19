@@ -9,7 +9,8 @@ services:
     volumes:
       - ./work:/opt/adguardhome/work
       - ./conf:/opt/adguardhome/conf
-    # No dragonfly.control label: stopping it would take DNS away from every device using it.
+    labels:                      # never stopped by a monitoring tool: that would take
+      svc.control: protect       # DNS away from every device using it
     networks: [homelab]
     mem_limit: 256m
     cpus: 1

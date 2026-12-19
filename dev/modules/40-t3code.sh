@@ -58,6 +58,8 @@ mod_install() {
   else
     "$T3" service install >/dev/null
   fi
+  manifest_set t3code description "T3 Code: drive your coding agents from the phone" \
+    unit user:t3code.service healthUrl "http://127.0.0.1:${T3CODE_PORT:-3773}/"
   if service_running; then
     ok "T3 runs in the background and starts at boot (systemd user service t3code)"
   else
@@ -98,6 +100,7 @@ mod_update() {
 
 mod_remove() {
   "$T3" uninstall --yes   # setup.sh already asked
+  manifest_del t3code
   hint "kept: ~/.t3/userdata and ~/.t3/service.env (delete ~/.t3 to remove everything)"
 }
 

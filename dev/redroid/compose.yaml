@@ -8,6 +8,8 @@ services:
     container_name: redroid
     privileged: true   # redroid needs it to use binder and to mount its own filesystems
     restart: "no"      # started on demand: docker compose start / stop
+    labels:
+      svc.control: "true"  # listed, and startable, in monitoring tools even while stopped
     ports:
       - "127.0.0.1:5555:5555"
     volumes:

@@ -4,12 +4,12 @@
 #   bin/homelab-move NEW_FOLDER    e.g. ~/homelab/bin/homelab-move ~/apps/homelab
 # Run it on the server as your normal user, from the checkout being moved. It:
 #   1. stops the containers that use the folder (your apps, and others that
-#      mount it, such as Dragonfly); AdGuard's DNS is down for that minute
+#      mount it, such as a monitoring stack); AdGuard's DNS is down for that minute
 #   2. moves the folder (same disk only: it is renamed, not copied)
 #   3. records the new place: homelab_dir in ansible/config.yml, and
 #      /etc/homelab/homelab.conf (asks for sudo)
 #   4. rewrites the old path in the .env files of other Compose projects that
-#      used it (Dragonfly's deploy/homelab/.env, for example)
+#      used it (a monitoring stack's deploy/.env, for example)
 #   5. repairs the dev setup's commands and gh wrapper, if it is installed
 #   6. starts the containers again from the new place
 # If it stops partway, fix what it says and run the same command again (from

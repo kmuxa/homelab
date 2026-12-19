@@ -56,8 +56,8 @@ To preview the changes first, run `./setup.sh --check`. To run only some parts, 
 ## Updating
 
 Your settings and app data are never in Git, so updating keeps them: `ansible/config.yml` and
-`ansible/inventory.yml`, and in `services/` the `telegram.env`, `monitoring.json`, each app's
-`.env` and data folders.
+`ansible/inventory.yml`, and in `services/` the `telegram.env`, each app's `.env` and data folders. The service
+manifests in `~/.config/services.d` are rewritten on every install and update.
 
 ```bash
 cd ~/apps/homelab && git pull
@@ -77,7 +77,7 @@ into a checkout, keeping your app data:
 checks out GitHub's version (`homelab_repo`, `homelab_repo_version`), not your local copy, so push
 any changes first.
 
-`services/install.sh --update` also rewrites `services/monitoring.json`, so Dragonfly picks up any
+`services/install.sh --update` also rewrites the service manifests, so monitoring tools pick up any
 change at once. Diun tells you when new app images are out; `--update` is what installs them.
 If `git pull` refuses because you changed a tracked file, keep your edit with `git stash`, pull,
 then `git stash pop`. If `services/install.sh --list` mentions an app that has moved out (such as

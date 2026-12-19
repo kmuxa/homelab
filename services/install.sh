@@ -7,14 +7,15 @@
 #   ./install.sh --telegram          set up or change Telegram alerts
 #   ./install.sh --remove app...     stop and remove containers (data is kept)
 # Add --no-serve to skip sharing the web pages over Tailscale.
-# Every change rewrites monitoring.json, the list of installed apps that
-# Dragonfly (the monitoring stack) reads to check each one.
+# Every change rewrites the apps' service manifests (~/.config/services.d),
+# which any monitoring tool that reads them uses to check each app.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVE=1
 TELEGRAM="$DIR/telegram.env"
-INVENTORY="$DIR/monitoring.json"
+# One JSON file per installed app; other installers add their own files here.
+SERVICES_D=${SERVICES_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/services.d}
 DNS_NAME=""
 HOST=$(hostname)
 READY_TIMEOUT=${READY_TIMEOUT:-90}   # seconds to wait for an app to be up
@@ -121,7 +122,7 @@ publish() { # app
 
 prepare() { # app: create folders, settings and secrets before first start
   local app=$1 d="$DIR/$1"
-  # Labels the page for Dragonfly's container list (compose.yaml: dragonfly.url).
+  # Labels the app with its web page (compose.yaml: svc.url).
   [[ -z $(web_url "$app") ]] || put_env "$app" WEB_URL "$(web_url "$app")"
   case $app in
     adguard-home)
@@ -210,37 +211,37 @@ MSG
 # JSON string, quoted and escaped.
 json_str() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
 
-# monitoring.json: what Dragonfly checks. It lists every installed app with
-# its health check (reachable from containers on the "homelab" Docker
-# network) and its web page, plus an internet check for the server itself.
-# Rewritten after every install, update and remove, so a new app is watched
-# without any further step. It holds no secrets.
-write_inventory() {
-  local row name def port ram desc health url sep="" tmp
-  tmp=$(mktemp "$INVENTORY.XXXXXX")
-  {
-    printf '{\n  "schema": 1,\n  "host": %s,\n' "$(json_str "$HOST")"
-    printf '  "tailnetName": %s,\n' "$(json_str "$DNS_NAME")"
-    printf '  "network": "homelab",\n'
-    printf '  "generatedAt": %s,\n' "$(json_str "$(date -u +%Y-%m-%dT%H:%M:%SZ)")"
-    printf '  "services": ['
-    for row in "${APPS[@]}"; do
-      IFS='|' read -r name def port ram desc health <<<"$row"
-      installed "$name" || continue
-      url=$(web_url "$name")
-      [[ $health != - ]] || health=""
-      printf '%s\n    {"id": %s, "description": %s, "port": %s, "url": %s, "healthUrl": %s}' \
-        "$sep" "$(json_str "$name")" "$(json_str "$desc")" \
-        "$([[ $port == - ]] && echo null || echo "$port")" "$(json_str "$url")" "$(json_str "$health")"
-      sep=,
-    done
-    printf '\n  ],\n'
-    printf '  "checks": [\n'
-    printf '    {"id": "internet", "type": "dns", "server": "1.1.1.1", "queryName": "example.com", "queryType": "A"}\n'
-    printf '  ]\n}\n'
-  } >"$tmp"
-  chmod 644 "$tmp"
-  mv "$tmp" "$INVENTORY"
+# Service manifests: one JSON file per installed app in $SERVICES_D, with its
+# web page and its health check (reachable from containers on the "homelab"
+# Docker network). Rewritten after every install, update and remove, so a new
+# app is watched without any further step; a removed app's file goes. Files of
+# other installers in the folder are never touched. They hold no secrets.
+write_manifests() {
+  local row name def port ram desc health role file tmp body
+  mkdir -p "$SERVICES_D"
+  rm -f "$DIR/monitoring.json" # the single inventory file older versions wrote
+  for row in "${APPS[@]}"; do
+    IFS='|' read -r name def port ram desc health <<<"$row"
+    file="$SERVICES_D/$name.json"
+    if ! installed "$name"; then
+      rm -f "${SERVICES_D:?}/${name:?}.json"
+      continue
+    fi
+    [[ $health != - ]] || health=""
+    case $name in
+      beszel) role=metrics ;;
+      dozzle) role=logs ;;
+      *) role="" ;;
+    esac
+    body=$(printf '{"schema": 1, "id": %s, "description": %s, "url": %s, "healthUrl": %s, "network": "homelab"%s}' \
+      "$(json_str "$name")" "$(json_str "$desc")" "$(json_str "$(web_url "$name")")" "$(json_str "$health")" \
+      "${role:+, \"role\": \"$role\"}")
+    [[ -f $file && $(<"$file") == "$body" ]] && continue
+    tmp=$(mktemp "$file.XXXXXX")
+    printf '%s\n' "$body" >"$tmp"
+    chmod 644 "$tmp"
+    mv "$tmp" "$file"
+  done
 }
 
 # Wait until every container of the app is running, and healthy if it has a
@@ -347,7 +348,7 @@ MSG
     printf '\nNo Telegram alerts yet (optional): ./install.sh --telegram\n'
   fi
   command -v homelab-status >/dev/null && printf '\nCheck everything any time with: homelab-status\n'
-  printf '\n%sDragonfly picks up the installed apps from %s%s\n' "$C_DIM" "$INVENTORY" "$C_OFF"
+  printf '\n%sService manifests for monitoring: %s%s\n' "$C_DIM" "$SERVICES_D" "$C_OFF"
   legacy_notice
   ((${#FAILED[@]} == 0))
 }
@@ -369,7 +370,7 @@ install_apps() {
     i=$((i + 1))
     install_app "$app" "$i" "$total"
   done
-  write_inventory
+  write_manifests
   for app in "$@"; do
     [[ $app != beszel ]] || [[ " ${FAILED[*]} " == *" beszel "* ]] || beszel_agent
   done
@@ -381,7 +382,7 @@ legacy_notice() {
   local app
   for app in "${LEGACY[@]}"; do
     installed "$app" || continue
-    printf '\n%s%s is no longer part of the home lab (uptime checks moved to Dragonfly).%s\n' "$C_WARN" "$app" "$C_OFF"
+    printf '\n%s%s is no longer part of the home lab (uptime checks belong to a separate monitoring tool).%s\n' "$C_WARN" "$app" "$C_OFF"
     printf 'Remove it with: ./install.sh --remove %s\n' "$app"
   done
 }
@@ -539,7 +540,7 @@ update_apps() {
     compose "$app" up -d --remove-orphans
     if wait_ready "$app"; then ok "up to date and running"; else FAILED+=("$app"); fi
   done
-  write_inventory
+  write_manifests
   step "removing old images"
   docker image prune -f >/dev/null
   ((${#FAILED[@]} == 0)) || die "these didn't come back up: ${FAILED[*]}"
@@ -565,7 +566,7 @@ remove_apps() {
     if ((SERVE)) && [[ $port != - ]]; then sudo tailscale serve --https="$port" off >/dev/null 2>&1 || true; fi
     ok "removed (data kept in $DIR/$app)"
   done
-  write_inventory
+  write_manifests
 }
 
 main() {
