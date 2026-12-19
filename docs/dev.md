@@ -64,8 +64,8 @@ echo 'dev_enabled: true' >> ansible/config.yml   # or: ./setup.sh --tags dev -e 
 ./setup.sh --tags dev
 ```
 
-This installs `git`, `unzip`, `jq`, `ripgrep`, `rsync`, `build-essential` and
-`libatomic1`. It also keeps your background services running after you log out
+This installs `git`, `curl`, `unzip`, `zip`, `jq`, `ripgrep`, `rsync`,
+`build-essential`, `xz-utils` and `libatomic1` (`dev_packages`). It also keeps your background services running after you log out
 (`loginctl enable-linger`), raises the file-watch limit, and adds you to the
 `kvm` group if the machine has KVM. Log out and back in if it says so.
 Add `dev_android_emulator: true` for the emulator's libraries, or
@@ -118,6 +118,7 @@ up where it stopped.
 
 ```bash
 cd ~/apps/homelab && git pull
+./setup.sh                              # if the server part changed (CHANGELOG.md says)
 ~/apps/homelab/dev/setup.sh --update
 exec bash -l
 dev-doctor -q
@@ -144,6 +145,7 @@ If an update fails partway, run the same command again.
 | `./setup.sh --list` / `--status` | what exists / what's installed |
 | `./setup.sh --update [NAME…]` | update installed modules |
 | `./setup.sh --remove NAME…` | remove modules; your projects, logins and settings stay. A module that others still need is kept until those go too |
+| `./setup.sh --repair` | point the commands and the `gh` wrapper at this checkout, after it moved (`bin/homelab-move` runs it for you) |
 
 | Module | Default | Gives you |
 |---|---|---|

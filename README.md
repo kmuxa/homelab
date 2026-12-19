@@ -109,7 +109,9 @@ on `main`.
 ```
 setup.sh                 runs the automated setup on the server
 VERSION                  the release number (see CHANGELOG.md)
+CHANGELOG.md             what each version changed
 bin/homelab-status       the status checker
+bin/homelab-move         moves the checkout, with its apps and data, to another folder
 ansible/                 the playbook: one role per guide section
   site.yml               the order of the roles
   group_vars/all.yml     every setting and its default
@@ -119,7 +121,8 @@ ansible/                 the playbook: one role per guide section
 services/                optional apps: install.sh, plus one Compose folder per app
 dev/                     optional dev setup: setup.sh, one script per module,
                          commands (acct, phone, avd, mac-build, dev-doctor, quiet,
-                         dev-clean, dev-pause, lead-check, lead-pr), gh wrapper, Mac script
+                         dev-clean, dev-pause, dev-resume, lead-check, lead-pr),
+                         gh wrapper, Mac script
 docs/
   guide.md               the step-by-step guide
   services.md            the apps
@@ -137,7 +140,7 @@ docs/
 
 ## Contributing
 
-Issues and pull requests are welcome. Each pull request is checked by CI with `shellcheck`, `yamllint`, `ansible-lint` and a syntax check of the playbook and the Compose files. To test a change for real, use a throwaway virtual machine (for example [Multipass](https://multipass.run) or [Lima](https://lima-vm.io)): run `./setup.sh` twice, and check the second run reports `changed=0`.
+Issues and pull requests are welcome. Each pull request is checked by CI with `shellcheck`, `yamllint`, `ansible-lint`, a syntax check of the playbook and the Compose files, and a check that no script creates a new visible folder in the home folder. A change worth noting for users bumps [`VERSION`](VERSION) and adds a section to [`CHANGELOG.md`](CHANGELOG.md); merging it tags and publishes the release. To test a change for real, use a throwaway virtual machine (for example [Multipass](https://multipass.run) or [Lima](https://lima-vm.io)): run `./setup.sh` twice, and check the second run reports `changed=0`.
 
 ## License
 

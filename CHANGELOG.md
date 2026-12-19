@@ -7,6 +7,15 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 1.0.1 — 2026-12-19
+
+- `homelab-status` installed by hand now finds the checkout at `~/apps/homelab`
+  (it looked in `~/homelab`, the old default), as the playbook does.
+- Docs brought up to date: the guide's manual steps match the playbook again
+  (reboot time, `multipathd.socket`, `/etc/homelab/homelab.conf`), and the
+  status options, `dev/setup.sh --repair`, `bin/homelab-move` and the version
+  check are documented.
+
 ## 1.0.0 — 2026-12-19
 
 The first numbered release: everything up to now.

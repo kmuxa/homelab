@@ -279,10 +279,11 @@ Unattended-Upgrade::Origins-Pattern {
 };
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Automatic-Reboot-Time "04:00";
 EOF
 sudo systemctl enable --now unattended-upgrades
 ```
-Change `Automatic-Reboot` to `"true"` if you'd rather it reboots by itself (at 02:00 by default) after updates that need it.
+Change `Automatic-Reboot` to `"true"` if you'd rather it reboots by itself (at the `Automatic-Reboot-Time`, 04:00 here) after updates that need it.
 
 **Time zone and name** (optional):
 
@@ -601,7 +602,7 @@ sudo systemctl restart systemd-journald
 ```bash
 snap list                                 # if only core*, bare and snapd are listed, it's safe to remove:
 sudo apt purge -y snapd
-sudo systemctl disable --now multipathd.service ModemManager.service   # enterprise storage, mobile modems
+sudo systemctl disable --now multipathd.service multipathd.socket ModemManager.service   # enterprise storage, mobile modems
 cloud-id                                  # if this prints "none" (installed from USB), then:
 sudo touch /etc/cloud/cloud-init.disabled # cloud setup tool; only slows boot here
 ```
@@ -610,13 +611,17 @@ sudo touch /etc/cloud/cloud-init.disabled # cloud setup tool; only slows boot he
 
 *Automated by: role `status` (always runs)*
 
-`homelab-status` checks everything this guide sets up and tells you what's wrong and how to fix it. Install it from this repository:
+`homelab-status` checks everything this guide sets up and tells you what's wrong and how to fix it. Install it from this repository, and tell it where the checkout is (it reads your apps and the home lab version from there):
 
 **▶ SERVER** · one line at a time
 ```bash
 git clone https://github.com/kmuxa/homelab.git ~/apps/homelab      # if you haven't already
 sudo install -m 0755 ~/apps/homelab/bin/homelab-status /usr/local/bin/homelab-status
+sudo mkdir -p /etc/homelab
+printf "HOMELAB_USER='%s'\nHOMELAB_DIR='%s'\n" "$USER" "$HOME/apps/homelab" | sudo tee /etc/homelab/homelab.conf
 ```
+
+The automated setup also records each run in `/etc/homelab/last-run`, so the report can say when a newer version was pulled but not applied. Set up by hand, the report says the last run is *not recorded*, which is fine.
 
 ## 16. Check your setup
 
@@ -642,6 +647,9 @@ Run it with `sudo` for every check; without it, the few checks that need root ar
 | `-q` | shows only warnings and problems |
 | `-s docker` | checks one section (repeatable): `system`, `resources`, `network`, `power`, `security`, `remote`, `docker`, `services` |
 | `--json` | prints machine-readable output, for scripts or monitoring |
+| `--sudo` | asks for your password first, so every check runs |
+| `--no-color` | plain text, for pasting into a message |
+| `--version` | prints the home lab version, such as `1.0.0 (de5b031)`, and exits |
 
 The exit code is `0` when all is well, `1` with warnings and `2` with problems, so you can use it in scripts or a cron job.
 
@@ -665,7 +673,7 @@ sudo homelab-status -q                    # says if a reboot is needed
 ~/apps/homelab/services/install.sh --update    # newer versions of your apps
 ```
 
-To update the setup itself: `cd ~/apps/homelab && git pull && ./setup.sh`. With the development setup, also run `~/apps/homelab/dev/setup.sh --update` ([docs/dev.md](dev.md#updating)). `~/apps/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
+To update the setup itself: `cd ~/apps/homelab && git pull && ./setup.sh`. `homelab-status --version` shows which version you're on, and [`CHANGELOG.md`](../CHANGELOG.md) what each version changed; until `./setup.sh` has applied a pulled version, `homelab-status` warns *Setup applied: version …*. With the development setup, also run `~/apps/homelab/dev/setup.sh --update` ([docs/dev.md](dev.md#updating)). `~/apps/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
 
 ### Where things live, and moving the checkout
 
