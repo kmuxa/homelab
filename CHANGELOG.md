@@ -7,6 +7,13 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.0.2 — 2026-12-19
+
+- After installing Dozzle, the installer now points to `~/apps/dragonfly/install.sh`,
+  where Dragonfly is checked out by default, instead of `~/dragonfly`. If yours is
+  somewhere else, set `DRAGONFLY_DIR` (for example `DRAGONFLY_DIR=/opt/dragonfly`).
+  This also fixes the CI check that the setup makes no new visible folders in the home folder.
+
 ## 2.0.1 — 2026-12-19
 
 - `./install.sh --telegram` now links to your new bot and waits up to a minute for

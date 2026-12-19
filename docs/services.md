@@ -121,7 +121,7 @@ After install, open its page, create your account, click **Add System**, choose 
 
 These read the Docker socket, which gives broad control of Docker. That's fine on a private network, but never expose them to the internet.
 
-Dozzle has no login or port of its own. Open it from Dragonfly, at `<your Dragonfly address>/logs/` or the Logs links on Dragonfly's Apps page, behind Dragonfly's Google login. Dragonfly tells Dozzle who you are with `Remote-User` and `Remote-Email` headers (Dozzle's forward-proxy login). Dozzle believes those headers, so it is only on `dragonfly-logs`, an internal Docker network it shares with Dragonfly alone. The installer creates the network. After installing Dozzle, run `~/dragonfly/install.sh` once so Dragonfly finds it. Dozzle's settings are kept in `dozzle/data`.
+Dozzle has no login or port of its own. Open it from Dragonfly, at `<your Dragonfly address>/logs/` or the Logs links on Dragonfly's Apps page, behind Dragonfly's Google login. Dragonfly tells Dozzle who you are with `Remote-User` and `Remote-Email` headers (Dozzle's forward-proxy login). Dozzle believes those headers, so it is only on `dragonfly-logs`, an internal Docker network it shares with Dragonfly alone. The installer creates the network. After installing Dozzle, run `~/apps/dragonfly/install.sh` once so Dragonfly finds it. The installer reminds you of that path; if Dragonfly is checked out somewhere else, set `DRAGONFLY_DIR`, for example `DRAGONFLY_DIR=/opt/dragonfly ./install.sh dozzle`. Dozzle's settings are kept in `dozzle/data`.
 
 ### Backrest
 

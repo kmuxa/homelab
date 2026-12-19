@@ -19,6 +19,7 @@ SERVICES_D=${SERVICES_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/services.d}
 DNS_NAME=""
 HOST=$(hostname)
 READY_TIMEOUT=${READY_TIMEOUT:-90}   # seconds to wait for an app to be up
+DRAGONFLY_DIR=${DRAGONFLY_DIR:-$HOME/apps/dragonfly}   # where Dragonfly is checked out
 
 # name|default|port|RAM (rough)|description|health check URL on the homelab network
 # (Dozzle's is on dragonfly-logs: it has no port, Dragonfly serves it at /logs/)
@@ -366,7 +367,7 @@ MSG
           printf '  2. In your router, set the DNS server handed out by DHCP to %s.\n' "$dns_ip"
         fi
         ;;
-      dozzle) printf '\nDozzle: open it from Dragonfly, at <your Dragonfly address>/logs/ or the Logs links on its Apps page.\n  Run ~/dragonfly/install.sh once, so Dragonfly finds it.\n' ;;
+      dozzle) printf '\nDozzle: open it from Dragonfly, at <your Dragonfly address>/logs/ or the Logs links on its Apps page.\n  Run %s/install.sh once, so Dragonfly finds it (set DRAGONFLY_DIR if Dragonfly is elsewhere).\n' "$DRAGONFLY_DIR" ;;
       imgproxy) printf '\nimgproxy: put local files in %s, then run %s/imgurl.sh photo.jpg 400\n' "$DIR/imgproxy/images" "$DIR" ;;
       backrest) printf '\nBackrest: back up /userdata to another machine; a copy on this disk is not a backup.\n' ;;
     esac
