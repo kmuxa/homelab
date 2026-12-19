@@ -35,6 +35,8 @@ Every setting, with its default and an explanation, is in [`ansible/group_vars/a
 - Another computer with an SSH client (macOS, Linux or Windows 10/11).
 - Optional: a free Tailscale account.
 
+> **Tested on:** Ubuntu Server on a Linux server. Other supported setups (the other LTS release, ARM, a laptop, a virtual machine) are written for but not yet verified. Reports are welcome.
+
 ## Quick start
 
 1. Install Ubuntu Server and log in with an SSH key: [guide steps 1–5](docs/guide.md#1-what-you-need).
@@ -109,6 +111,7 @@ on `main`.
 ```
 setup.sh                 runs the automated setup on the server
 VERSION                  the release number (see CHANGELOG.md)
+AGENTS.md                rules for coding agents (CLAUDE.md points to it)
 CHANGELOG.md             what each version changed
 bin/homelab-status       the status checker
 bin/homelab-move         moves the checkout, with its apps and data, to another folder
@@ -140,7 +143,7 @@ docs/
 
 ## Contributing
 
-Issues and pull requests are welcome. Each pull request is checked by CI with `shellcheck`, `yamllint`, `ansible-lint`, a syntax check of the playbook and the Compose files, and a check that no script creates a new visible folder in the home folder. A change worth noting for users bumps [`VERSION`](VERSION) and adds a section to [`CHANGELOG.md`](CHANGELOG.md); merging it tags and publishes the release. To test a change for real, use a throwaway virtual machine (for example [Multipass](https://multipass.run) or [Lima](https://lima-vm.io)): run `./setup.sh` twice, and check the second run reports `changed=0`.
+Issues and pull requests are welcome. This is a public project, so changes must work for any supported machine, not just the one you test on; see [`AGENTS.md`](AGENTS.md), which coding agents are also told to follow. Each pull request is checked by CI with `shellcheck`, `yamllint`, `ansible-lint`, a syntax check of the playbook and the Compose files, and a check that no script creates a new visible folder in the home folder. A change worth noting for users bumps [`VERSION`](VERSION) and adds a section to [`CHANGELOG.md`](CHANGELOG.md); merging it tags and publishes the release. To test a change for real, use a throwaway virtual machine (for example [Multipass](https://multipass.run) or [Lima](https://lima-vm.io)): run `./setup.sh` twice, and check the second run reports `changed=0`.
 
 ## License
 
