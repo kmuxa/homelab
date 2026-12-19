@@ -654,7 +654,7 @@ sudo homelab-status -q                    # says if a reboot is needed
 ~/homelab/services/install.sh --update    # newer versions of your apps
 ```
 
-To update the setup itself: `cd ~/homelab && git pull && ./setup.sh`. `~/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
+To update the setup itself: `cd ~/homelab && git pull && ./setup.sh`. With the development setup, also run `~/homelab/dev/setup.sh --update` ([docs/dev.md](dev.md#updating)). `~/homelab` is a Git checkout whichever way you ran the setup. A server set up from a computer with an older version only had `services/` copied; running the playbook from your computer again (`--tags services` is enough) turns it into a checkout and keeps your app data.
 
 ### Shutting down and restarting
 

@@ -89,7 +89,7 @@ install_modules() {
     local n blocked=""
     for n in $(meta "$m" needs); do [[ " ${FAILED[*]} " == *" $n "* ]] && blocked=$n; done
     if [[ -n $blocked ]]; then
-      warn "skipped: it needs $blocked, which didn't install"
+      warn "skipped: it needs $blocked, which didn't install (it runs again with the command at the end)"
       FAILED+=("$m")
       continue
     fi
@@ -103,7 +103,7 @@ install_modules() {
     if ((RC == 0)); then
       ok "$m is ready"
     else
-      bad "$m failed (see the messages above); run ./setup.sh $m again after fixing it"
+      bad "$m failed (see the messages above); fix that, then run the command at the end"
       FAILED+=("$m")
     fi
   done
@@ -176,6 +176,15 @@ summary() {
   for m in "$@"; do
     if [[ " ${FAILED[*]} " == *" $m "* ]]; then bad "$m"; else ok "$m"; fi
   done
+  if ((${#FAILED[@]})); then
+    cat <<MSG
+
+Not finished: ${FAILED[*]}. Fix what the messages above say, then resume with:
+  $DEV_DIR/setup.sh ${FAILED[*]}
+What is already set up is kept and skipped quickly. Help: "If something fails"
+in $DEV_DIR/../docs/dev.md (section 2), and dev-doctor.
+MSG
+  fi
   cat <<MSG
 
 Open a new SSH session (or run: exec bash -l) so your shell picks up the new tools.

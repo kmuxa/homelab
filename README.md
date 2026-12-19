@@ -104,7 +104,8 @@ ansible/                 the playbook: one role per guide section
                          tailscale, docker, tuning, services, dev, status
 services/                optional apps: install.sh, plus one Compose folder per app
 dev/                     optional dev setup: setup.sh, one script per module,
-                         commands (acct, phone, avd, mac-build, dev-doctor), Mac script
+                         commands (acct, phone, avd, mac-build, dev-doctor, quiet,
+                         dev-clean, dev-pause, lead-check, lead-pr), gh wrapper, Mac script
 docs/
   guide.md               the step-by-step guide
   services.md            the apps

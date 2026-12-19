@@ -15,7 +15,7 @@ Labels are the same as in [the main guide](guide.md#how-to-read-this-guide):
 ## Contents
 
 1. [What you get](#1-what-you-get)
-2. [Install](#2-install)
+2. [Install, resume, update](#2-install-resume-update)
 3. [Accounts](#3-accounts)
 4. [Your phone: T3 Code](#4-your-phone-t3-code)
 5. [The lead agent](#5-the-lead-agent)
@@ -54,7 +54,7 @@ and Kotlin builds are happier with 8 GB or more, and the emulator needs about
 **Android needs an x86_64 server:** Google doesn't publish its Android build
 tools (`aapt2`, `adb`, the emulator) for Linux on ARM.
 
-## 2. Install
+## 2. Install, resume, update
 
 **▶ SERVER.** The system-wide part, once:
 
@@ -85,6 +85,56 @@ Open a new SSH session afterwards (or run `exec bash -l`), then check the result
 ```bash
 dev-doctor
 ```
+
+Then finish by hand, in this order (each step is explained in its section):
+
+1. **Log in** once per account: GitHub, its SSH key, Claude and Codex
+   ([section 3](#3-accounts)).
+2. **Connect your phone** to T3 Code ([section 4](#4-your-phone-t3-code)).
+3. **Start the lead's thread** ([section 5](#5-the-lead-agent)).
+4. Optional: your phone as the Android test device ([section 7](#7-android-test-on-your-phone)),
+   your Mac for iOS ([section 8](#8-ios-and-kotlin-multiplatform-your-mac)).
+
+### If something fails
+
+Setup can be run again at any time: it keeps what is already done and picks
+up where it stopped.
+
+- A module that fails says why, and the summary at the end prints the command
+  to resume with, for example `~/homelab/dev/setup.sh accounts lead`. Modules
+  that were skipped because they need a failed one are in that command too.
+- Fix the reason first. The usual ones: no network (just run it again); a
+  missing system package (`./setup.sh --tags dev` from `~/homelab`, see above);
+  a module that can't run on this machine, such as Android on an ARM server
+  (untick it). Then run the printed command.
+- A login or pairing step you skipped or that failed can be done later on its
+  own: each section below gives its command (`acct NAME …`, `t3 pair
+  --tailscale`, `phone pair`, `mac-build setup`).
+- `dev-doctor` checks everything and prints a fix for each problem it finds;
+  `./setup.sh --status` shows what is installed.
+- Section 12 lists known problems and their fixes.
+
+### Updating
+
+```bash
+cd ~/homelab && git pull
+~/homelab/dev/setup.sh --update
+exec bash -l
+dev-doctor -q
+```
+
+`--update` upgrades the tools, T3 Code (`t3 update`), the agents and the SDK,
+rewrites the settings the modules manage (Gradle memory, the `gh` wrapper),
+links new commands and checks the lead again. A new module from the update
+isn't installed until you pick it (`~/homelab/dev/setup.sh` shows the menu).
+Your own files are never overwritten: if the update notes changed defaults for
+`LEAD.md`, compare and copy what you want:
+
+```bash
+diff ~/code/NAME/_lead/LEAD.md ~/homelab/dev/templates/LEAD.md
+```
+
+If an update fails partway, run the same command again.
 
 | Command (in `~/homelab/dev`) | Does |
 |---|---|
@@ -136,8 +186,9 @@ To add one later, edit that file and run `dev/setup.sh accounts` again. For each
   too. A login you set yourself (`acct NAME gh …`) always wins;
 - makes empty login folders for Claude (`~/.claude-NAME`) and Codex (`~/.codex_NAME`).
 
-**▶ SERVER.** Then log in, once per account. Each command prints a link or code
-to open on your phone or computer:
+**▶ SERVER.** Then log in, once per account (replace `personal` with each
+account's name; `acct` lists them). Each command prints a link or code to open
+on your phone or computer. If one fails or times out, run it again:
 
 ```bash
 acct personal gh auth login --git-protocol ssh --skip-ssh-key --scopes admin:public_key

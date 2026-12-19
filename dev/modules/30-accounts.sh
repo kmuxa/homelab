@@ -157,6 +157,7 @@ mod_install() {
 
 mod_update() {
   mise_run upgrade gh
+  wrap_gh
 }
 
 mod_remove() {
