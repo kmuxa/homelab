@@ -21,11 +21,12 @@ HOST=$(hostname)
 READY_TIMEOUT=${READY_TIMEOUT:-90}   # seconds to wait for an app to be up
 
 # name|default|port|RAM (rough)|description|health check URL on the homelab network
+# (Dozzle's is on dragonfly-logs: it has no port, Dragonfly serves it at /logs/)
 APPS=(
   "adguard-home|on|3000|30-130 MB|Ad blocking DNS for your devices|http://adguard-home:3000/"
   "imgproxy|on|8080|100+ MB|Resize and convert images, local or remote|http://imgproxy:8080/health"
   "beszel|on|8090|~50 MB|Server and container monitoring with history|http://beszel:8090/api/health"
-  "dozzle|on|8888|~30 MB|Live container logs|http://dozzle:8080/healthcheck"
+  "dozzle|on|-|~30 MB|Live container logs, in Dragonfly at /logs/|http://dozzle:8080/logs/healthcheck"
   "diun|on|-|~30 MB|Notices new image versions (never updates)|-"
   "backrest|off|9898|~100 MB|Scheduled encrypted backups|http://backrest:9898/"
 )
@@ -157,6 +158,17 @@ prepare() { # app: create folders, settings and secrets before first start
       ;;
     dozzle)
       mkdir -p "$d/data"
+      # Internal: Dozzle trusts the login headers Dragonfly sends, so only the
+      # two of them may be on this network.
+      if ! docker network inspect dragonfly-logs >/dev/null 2>&1; then
+        docker network create --internal dragonfly-logs >/dev/null
+        ok "created the internal Docker network \"dragonfly-logs\""
+      fi
+      # Older versions shared Dozzle over Tailscale on port 8888.
+      if ((SERVE)) && grep -q ':8888' <<<"$(tailscale serve status 2>/dev/null)"; then
+        step "no longer sharing Dozzle's old port 8888 over Tailscale (needs sudo)"
+        sudo tailscale serve --https=8888 off >/dev/null 2>&1 || warn "couldn't; run: sudo tailscale serve --https=8888 off"
+      fi
       ;;
     diun)
       mkdir -p "$d/data"
@@ -217,7 +229,7 @@ json_str() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
 # app is watched without any further step; a removed app's file goes. Files of
 # other installers in the folder are never touched. They hold no secrets.
 write_manifests() {
-  local row name def port ram desc health role file tmp body
+  local row name def port ram desc health role network file tmp body
   mkdir -p "$SERVICES_D"
   rm -f "$DIR/monitoring.json" # the single inventory file older versions wrote
   for row in "${APPS[@]}"; do
@@ -228,13 +240,14 @@ write_manifests() {
       continue
     fi
     [[ $health != - ]] || health=""
+    network=homelab
     case $name in
       beszel) role=metrics ;;
-      dozzle) role=logs ;;
+      dozzle) role=logs network=dragonfly-logs ;;
       *) role="" ;;
     esac
-    body=$(printf '{"schema": 1, "id": %s, "description": %s, "url": %s, "healthUrl": %s, "network": "homelab"%s}' \
-      "$(json_str "$name")" "$(json_str "$desc")" "$(json_str "$(web_url "$name")")" "$(json_str "$health")" \
+    body=$(printf '{"schema": 1, "id": %s, "description": %s, "url": %s, "healthUrl": %s, "network": "%s"%s}' \
+      "$(json_str "$name")" "$(json_str "$desc")" "$(json_str "$(web_url "$name")")" "$(json_str "$health")" "$network" \
       "${role:+, \"role\": \"$role\"}")
     [[ -f $file && $(<"$file") == "$body" ]] && continue
     tmp=$(mktemp "$file.XXXXXX")
@@ -338,6 +351,7 @@ MSG
           printf '  2. In your router, set the DNS server handed out by DHCP to %s.\n' "$dns_ip"
         fi
         ;;
+      dozzle) printf '\nDozzle: open it from Dragonfly, at <your Dragonfly address>/logs/ or the Logs links on its Apps page.\n  Run ~/dragonfly/install.sh once, so Dragonfly finds it.\n' ;;
       imgproxy) printf '\nimgproxy: put local files in %s, then run %s/imgurl.sh photo.jpg 400\n' "$DIR/imgproxy/images" "$DIR" ;;
       backrest) printf '\nBackrest: back up /userdata to another machine; a copy on this disk is not a backup.\n' ;;
     esac

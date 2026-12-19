@@ -1,21 +1,26 @@
+# Dozzle has no login of its own: Dragonfly serves it at <dragonfly>/logs/,
+# behind its Google login, and tells it who you are in Remote-User and
+# Remote-Email headers. Dozzle believes those headers, so it has no published
+# port and is only on dragonfly-logs, an internal network it shares with
+# Dragonfly alone (install.sh creates it; Dragonfly's install.sh finds Dozzle there).
 services:
   dozzle:
     image: amir20/dozzle:v11
     restart: unless-stopped
-    ports: ["127.0.0.1:8888:8080"]
     environment:
       DOZZLE_NO_ANALYTICS: "true"
+      DOZZLE_AUTH_PROVIDER: forward-proxy
+      DOZZLE_BASE: /logs
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./data:/data             # login, users and settings (Dozzle 11.6+ needs it to set up a login)
+      - ./data:/data             # settings
     labels:                      # a monitoring tool may stop, start and restart it
       svc.control: "true"
-      svc.url: ${WEB_URL:-}        # its web page; install.sh sets WEB_URL
-    networks: [homelab]
+    networks: [dragonfly-logs]
     mem_limit: 128m
     cpus: 0.5
     security_opt: ["no-new-privileges:true"]
 
 networks:
-  homelab:
+  dragonfly-logs:
     external: true

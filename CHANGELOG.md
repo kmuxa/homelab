@@ -7,6 +7,17 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.0.0 — 2026-12-19
+
+- Dozzle has moved behind Dragonfly's Google login, at `<your Dragonfly address>/logs/`.
+  It no longer has its own login or port 8888. Dragonfly sends Dozzle your Google email,
+  which Dozzle trusts (forward-proxy login), so Dozzle is only on `dragonfly-logs`, an
+  internal network it shares with Dragonfly alone.
+- **By hand:** update Dragonfly to 1.1.0 or later first (`~/dragonfly/install.sh --update`),
+  then run `./install.sh --update dozzle`, then `~/dragonfly/install.sh` once more so
+  it finds Dozzle. The installer stops sharing port 8888 over Tailscale; if it can't, run
+  `sudo tailscale serve --https=8888 off`.
+
 ## 1.0.1 — 2026-12-19
 
 - `homelab-status` installed by hand now finds the checkout at `~/apps/homelab`
