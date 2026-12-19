@@ -64,6 +64,12 @@ Uptime checks and their alerts live in Dragonfly ([`kmuxa/dragonfly-public`](htt
 
 Older versions installed Gatus here. If it is still running, `./install.sh --list` says so; remove it with `./install.sh --remove gatus` (its data stays in `services/gatus`).
 
+## Stopping apps from Dragonfly
+
+Dragonfly's **Top consumers** list shows the apps using the most memory and CPU, and can stop, start and restart them to free memory. It only touches containers labelled `dragonfly.control=true`. Here that's imgproxy, Dozzle, Diun and Backrest. Each label also carries `dragonfly.url`, the app's web page, which `install.sh` writes to the app's `.env` as `WEB_URL`. While an app is stopped from Dragonfly, its uptime checks pause, so it sends no alerts. Starting it again resumes them. Stopping Backrest pauses its scheduled backups too.
+
+Two apps are left out on purpose. AdGuard Home is out because stopping it takes DNS away from every device that uses it. Beszel is out because Dragonfly's metrics links lead to it. Apps installed before the labels existed get them with `./install.sh --update`. What Dragonfly needs on its side is in its `deploy/homelab/README.md`.
+
 ## App notes
 
 ### AdGuard Home
@@ -129,6 +135,7 @@ Create `services/APP/compose.yaml` following the pattern of the others:
 - pin at least the major version of the image;
 - publish ports as `127.0.0.1:PORT:PORT`;
 - join the external `homelab` network;
-- set `mem_limit`, `cpus` and `security_opt: ["no-new-privileges:true"]`.
+- set `mem_limit`, `cpus` and `security_opt: ["no-new-privileges:true"]`;
+- if it is safe to stop when the server needs memory, add the labels `dragonfly.control: "true"` and `dragonfly.url: ${WEB_URL:-}`, as imgproxy does ([Stopping apps from Dragonfly](#stopping-apps-from-dragonfly)).
 
 `homelab-status` reports on it automatically. Start it with `docker compose up -d` in its folder. To give it a menu entry, and have Dragonfly check it, add a line to the `APPS` list in `install.sh`, ending with its health check address on the `homelab` network (or `-` if it has none).

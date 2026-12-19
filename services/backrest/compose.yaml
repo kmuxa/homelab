@@ -16,6 +16,9 @@ services:
       - ./cache:/cache
       - ./tmp:/tmp
       - ..:/userdata:ro          # the whole services folder
+    labels:                      # Dragonfly may stop, start and restart it
+      dragonfly.control: "true"
+      dragonfly.url: ${WEB_URL:-}  # its web page; install.sh sets WEB_URL
     networks: [homelab]
     mem_limit: 512m
     cpus: ${CPU_LIMIT:-1}          # install.sh: up to 2, never more than the machine has

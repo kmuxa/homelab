@@ -1,3 +1,5 @@
+# No dragonfly.control labels: Dragonfly links to Beszel for metrics, so
+# stopping the hub or agent from there would cut off what it shows.
 services:
   beszel:
     image: henrygd/beszel:0.21

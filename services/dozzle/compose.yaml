@@ -8,6 +8,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./data:/data             # login, users and settings (Dozzle 11.6+ needs it to set up a login)
+    labels:                      # Dragonfly may stop, start and restart it
+      dragonfly.control: "true"
+      dragonfly.url: ${WEB_URL:-}  # its web page; install.sh sets WEB_URL
     networks: [homelab]
     mem_limit: 128m
     cpus: 0.5

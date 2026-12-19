@@ -77,6 +77,12 @@ url_of() { # app
   local port; port=$(field "$1" 3)
   if ((SERVE)); then echo "https://$DNS_NAME:$port"; else echo "http://localhost:$port (on the server)"; fi
 }
+# The app's web page as a plain URL, or nothing if it has none.
+web_url() { # app
+  local port; port=$(field "$1" 3)
+  [[ $port != - ]] || return 0
+  if ((SERVE)); then echo "https://$DNS_NAME:$port"; else echo "http://localhost:$port"; fi
+}
 
 # The smaller of WANT and the number of CPUs (Docker refuses limits above it).
 cpu_limit() { local n; n=$(nproc); echo $(($1 < n ? $1 : n)); }
@@ -115,6 +121,8 @@ publish() { # app
 
 prepare() { # app: create folders, settings and secrets before first start
   local app=$1 d="$DIR/$1"
+  # Labels the page for Dragonfly's container list (compose.yaml: dragonfly.url).
+  [[ -z $(web_url "$app") ]] || put_env "$app" WEB_URL "$(web_url "$app")"
   case $app in
     adguard-home)
       mkdir -p "$d/work" "$d/conf"
@@ -140,11 +148,11 @@ prepare() { # app: create folders, settings and secrets before first start
       put_env "$app" CPU_LIMIT "$(cpu_limit 4)"
       set_env "$app" IMGPROXY_KEY "$(openssl rand -hex 32)"
       set_env "$app" IMGPROXY_SALT "$(openssl rand -hex 32)"
-      put_env "$app" IMGPROXY_URL "$( ((SERVE)) && echo "https://$DNS_NAME:8080" || echo "http://localhost:8080")"
+      put_env "$app" IMGPROXY_URL "$(web_url "$app")"
       ;;
     beszel)
       mkdir -p "$d/data" "$d/socket" "$d/agent_data"
-      set_env "$app" APP_URL "$( ((SERVE)) && echo "https://$DNS_NAME:8090" || echo "http://localhost:8090")"
+      set_env "$app" APP_URL "$(web_url "$app")"
       ;;
     dozzle)
       mkdir -p "$d/data"
@@ -219,10 +227,7 @@ write_inventory() {
     for row in "${APPS[@]}"; do
       IFS='|' read -r name def port ram desc health <<<"$row"
       installed "$name" || continue
-      url=""
-      if [[ $port != - ]]; then
-        if ((SERVE)); then url="https://$DNS_NAME:$port"; else url="http://localhost:$port"; fi
-      fi
+      url=$(web_url "$name")
       [[ $health != - ]] || health=""
       printf '%s\n    {"id": %s, "description": %s, "port": %s, "url": %s, "healthUrl": %s}' \
         "$sep" "$(json_str "$name")" "$(json_str "$desc")" \
