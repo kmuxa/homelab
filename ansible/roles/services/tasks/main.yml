@@ -61,9 +61,12 @@
     - name: Note a checkout that couldn't be updated
       when: services_update.failed | default(false)
       ansible.builtin.set_fact:
-        homelab_notes: "{{ homelab_notes + ['Could not update ' ~ homelab_dir ~ ': ' ~ (services_update.msg | default('') | truncate(120)) ~ '. On the server, see: cd ' ~ homelab_dir ~ ' && git status'] }}"
+        homelab_notes: >-
+          {{ homelab_notes + ['Could not update ' ~ homelab_dir ~ ': '
+          ~ (services_update.msg | default('') | truncate(120))
+          ~ '. On the server, see: cd ' ~ homelab_dir ~ ' && git status'] }}
 
-    - name: Keep {{ homelab_dir }} private to {{ homelab_user }}
+    - name: Keep the homelab folder private to {{ homelab_user }}
       when: not ansible_check_mode or services_git.stat.exists
       ansible.builtin.file:
         path: "{{ homelab_dir }}"
@@ -72,4 +75,6 @@
 
 - name: Note how to install apps and update
   ansible.builtin.set_fact:
-    homelab_notes: "{{ homelab_notes + ['Install apps (optional) with: ' ~ services_dest ~ '/install.sh', 'Update later on the server with: cd ' ~ homelab_dir ~ ' && git pull && ./setup.sh'] }}"
+    homelab_notes: >-
+      {{ homelab_notes + ['Install apps (optional) with: ' ~ services_dest ~ '/install.sh',
+      'Update later on the server with: cd ' ~ homelab_dir ~ ' && git pull && ./setup.sh'] }}

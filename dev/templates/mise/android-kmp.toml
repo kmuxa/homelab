@@ -1,0 +1,19 @@
+# mise.toml for an Android or Kotlin Multiplatform project: copy it to the
+# project root (or run: mise use java@temurin-21). Commit it, so the server,
+# the Mac, CI and every agent use the same versions.
+[tools]
+java = "temurin-21"   # the Gradle wrapper (./gradlew) brings its own Gradle and Kotlin
+
+[tasks.build]
+run = "./gradlew assembleDebug"
+
+[tasks.test]
+run = "./gradlew allTests testDebugUnitTest"   # allTests: KMP host targets
+
+[tasks.phone]
+description = "Install the debug build on your phone over Tailscale"
+run = "eval \"$(phone env)\" && ./gradlew installDebug"
+
+[tasks.ios]
+description = "Build and run in the Mac's iOS simulator, screenshot to build/mac/"
+run = "mac-build ios-sim"

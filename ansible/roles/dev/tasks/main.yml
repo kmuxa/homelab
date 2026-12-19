@@ -1,0 +1,84 @@
+---
+# The system-wide part of the dev setup (docs/dev.md). Everything else (tools,
+# agents, accounts) is per user, installed by dev/setup.sh without sudo.
+- name: Install the packages dev tools need
+  ansible.builtin.apt:
+    name: "{{ dev_packages + (dev_emulator_packages if dev_android_emulator | bool else []) }}"
+    state: present
+    install_recommends: false
+
+# T3 Code and the emulator's auto-stop run as systemd user services: without
+# lingering they stop when the last SSH session closes.
+- name: Keep background services running after logout for {{ homelab_user }}
+  ansible.builtin.command: loginctl enable-linger {{ homelab_user | quote }}
+  args:
+    creates: /var/lib/systemd/linger/{{ homelab_user }}
+
+- name: Allow more file watchers (Gradle, Node and language servers watch many files)
+  ansible.posix.sysctl:
+    name: fs.inotify.max_user_watches
+    value: "{{ dev_inotify_watches }}"
+    sysctl_file: /etc/sysctl.d/60-homelab-dev.conf
+
+- name: Check for hardware virtualisation (KVM)
+  ansible.builtin.stat:
+    path: /dev/kvm
+  register: dev_kvm
+
+- name: Allow KVM (for the Android emulator) for {{ homelab_user }}
+  ansible.builtin.user:
+    name: "{{ homelab_user }}"
+    groups: kvm
+    append: true
+  register: dev_kvm_group
+  when: dev_kvm.stat.exists
+
+- name: Note that a new login is needed for KVM
+  ansible.builtin.set_fact:
+    homelab_notes: "{{ homelab_notes + [homelab_user ~ ' was added to the kvm group: log out and back in before starting the emulator.'] }}"
+  when: dev_kvm_group is changed
+
+- name: Note the missing KVM
+  ansible.builtin.set_fact:
+    homelab_notes: >-
+      {{ homelab_notes + ['No /dev/kvm: the Android emulator cannot run here. Test on your phone
+      over Tailscale (phone pair), or turn on virtualisation (VT-x/AMD-V) in the BIOS.'] }}
+  when: not dev_kvm.stat.exists and dev_android_emulator | bool
+
+- name: Kernel binder support for redroid
+  when: dev_redroid | bool
+  block:
+    - name: Install the extra kernel modules (binder is there on Ubuntu)
+      ansible.builtin.apt:
+        name: ["linux-modules-extra-{{ ansible_facts.kernel }}", linux-image-extra-virtual]
+        state: present
+      failed_when: false
+
+    - name: Create the binder devices redroid expects
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/homelab-redroid.conf
+        mode: "0644"
+        content: |
+          # Managed by the home lab setup (dev_redroid).
+          options binder_linux devices=binder,hwbinder,vndbinder
+
+    - name: Load binder at boot
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/homelab-redroid.conf
+        mode: "0644"
+        content: |
+          # Managed by the home lab setup (dev_redroid).
+          binder_linux
+
+    - name: Load binder now
+      community.general.modprobe:
+        name: binder_linux
+        params: devices=binder,hwbinder,vndbinder
+        state: present
+      failed_when: false
+
+- name: Note the next step
+  ansible.builtin.set_fact:
+    homelab_notes: >-
+      {{ homelab_notes + ['Dev tools: as ' ~ homelab_user ~ ', run ' ~ homelab_dir ~ '/dev/setup.sh
+      (guide: docs/dev.md).'] }}

@@ -1,0 +1,11 @@
+# mise.toml for a web project. Commit it.
+[tools]
+node = "lts"
+pnpm = "latest"   # pin with: mise use pnpm@X
+
+[tasks.dev]
+description = "Dev server; open it on your phone with: sudo tailscale serve --bg --https=8443 http://127.0.0.1:5173"
+run = "pnpm dev --host 127.0.0.1"
+
+[tasks.test]
+run = "pnpm test"

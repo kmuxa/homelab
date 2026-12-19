@@ -25,7 +25,9 @@ jobs:
           pip install --quiet ansible-lint yamllint
 
       - name: shellcheck
-        run: shellcheck -x setup.sh bin/homelab-status services/*.sh
+        run: |
+          shellcheck -x setup.sh bin/homelab-status services/*.sh
+          shellcheck -x -s bash dev/setup.sh dev/lib.sh dev/modules/*.sh dev/bin/* dev/mac/setup.sh
 
       - name: yamllint
         run: yamllint .
@@ -46,3 +48,4 @@ jobs:
             DNS_BIND_IP=127.0.0.1 IMGPROXY_KEY=00 IMGPROXY_SALT=00 \
               docker compose -f "$f" config --quiet
           done
+          docker compose -f dev/redroid/compose.yaml config --quiet

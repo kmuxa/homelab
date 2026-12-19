@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Build and run iOS on your Mac, from this server, over Tailscale SSH.
+# Run it inside a project folder. The Mac may be asleep: then it exits 75 and
+# the job can be retried later (the lead agent does that on its heartbeat).
+#   mac-build setup             save the Mac's address and test the connection
+#   mac-build check             is the Mac reachable? (exit 0 yes, 75 no)
+#   mac-build sync              copy this project to the Mac (only changes)
+#   mac-build run -- CMD...     sync, then run CMD in the project on the Mac
+#   mac-build ios-sim [SCHEME]  sync, build the iOS app for the simulator, install,
+#                               launch, and bring a screenshot back to build/mac/
+#   mac-build fetch PATH        copy PATH (relative to the project) back from the Mac
+# Settings: ~/.config/homelab-dev/mac.conf (MAC_HOST, MAC_USER, MAC_DIR).
+set -euo pipefail
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/mac.conf
+MAC_HOST="" MAC_USER="" MAC_DIR="builds"
+# shellcheck disable=SC1090
+[[ ! -f $CONF ]] || . "$CONF"
+EX_TEMPFAIL=75
+
+target() { echo "${MAC_USER:+$MAC_USER@}$MAC_HOST"; }
+need() { [[ -n $MAC_HOST ]] || { echo "No Mac yet: run mac-build setup" >&2; exit 64; }; }
+project() { git rev-parse --show-toplevel 2>/dev/null || pwd; }
+remote_dir() { echo "$MAC_DIR/$(basename "$(project)")"; }
+on_mac() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$(target)" "$@"; }
+# Run a shell command on the Mac in a login shell, so Homebrew/mise tools are found.
+mac_sh() { on_mac "cd $(printf %q "$(remote_dir)") && exec zsh -lc $(printf %q "$1")"; }
+
+check() {
+  need
+  if on_mac true 2>/dev/null; then return 0; fi
+  echo "The Mac ($MAC_HOST) is not reachable: asleep, offline, or Remote Login off. Try again later." >&2
+  exit $EX_TEMPFAIL
+}
+
+sync() {
+  check
+  on_mac "mkdir -p $(printf %q "$(remote_dir)")"
+  # Build outputs and caches stay where they are made; the Mac keeps its own.
+  rsync -az --delete \
+    --exclude .git/ --exclude build/ --exclude .gradle/ --exclude .kotlin/ --exclude node_modules/ \
+    --exclude DerivedData/ --exclude Pods/ --exclude .idea/ --exclude local.properties \
+    "$(project)/" "$(target):$(remote_dir)/"
+  echo "Synced to $MAC_HOST:$(remote_dir)"
+}
+
+ios_sim() {
+  local scheme=${1:-}
+  sync
+  mkdir -p "$(project)/build/mac"
+  # Everything below runs on the Mac. It finds the Xcode project (KMP templates
+  # keep it in iosApp/), builds for the simulator without signing, boots an
+  # iPhone simulator, installs, launches and takes a screenshot.
+  mac_sh "$(cat <<SCRIPT
+set -euo pipefail
+proj=\$(find . -maxdepth 3 -name '*.xcodeproj' -not -path './build/*' | head -1)
+[ -n "\$proj" ] || { echo 'No .xcodeproj found in the project' >&2; exit 1; }
+scheme=${scheme:-}
+[ -n "\$scheme" ] || scheme=\$(basename "\$proj" .xcodeproj)
+udid=\$(xcrun simctl list devices available | grep -m1 -oE 'iPhone[^(]*\(([0-9A-F-]{36})\)' | grep -oE '[0-9A-F-]{36}')
+[ -n "\$udid" ] || { echo 'No iPhone simulator: in Xcode, Settings > Components, add an iOS runtime' >&2; exit 1; }
+echo "Building \$scheme for simulator \$udid"
+xcodebuild -project "\$proj" -scheme "\$scheme" -configuration Debug -sdk iphonesimulator \
+  -destination "id=\$udid" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build -quiet
+app=\$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
+bundle=\$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "\$app/Info.plist")
+xcrun simctl boot "\$udid" 2>/dev/null || true
+xcrun simctl bootstatus "\$udid" -b >/dev/null
+xcrun simctl install "\$udid" "\$app"
+xcrun simctl launch "\$udid" "\$bundle"
+sleep 5
+mkdir -p build/mac
+xcrun simctl io "\$udid" screenshot build/mac/screenshot.png >/dev/null
+echo "Launched \$bundle"
+SCRIPT
+)"
+  rsync -az "$(target):$(remote_dir)/build/mac/" "$(project)/build/mac/"
+  echo "Screenshot: $(project)/build/mac/screenshot.png"
+}
+
+case ${1:-} in
+  setup)
+    command -v tailscale >/dev/null && { echo "Your Tailscale devices:"; tailscale status 2>/dev/null | awk 'NR > 1 && $1 ~ /^100\./ {printf "  %-16s %s (%s)\n", $1, $2, $4}'; }
+    read -rp "Mac's Tailscale name [${MAC_HOST:-}]: " h; MAC_HOST=${h:-$MAC_HOST}
+    read -rp "Your user name on the Mac [${MAC_USER:-}]: " u; MAC_USER=${u:-$MAC_USER}
+    mkdir -p "$(dirname "$CONF")"
+    printf 'MAC_HOST=%q\nMAC_USER=%q\nMAC_DIR=%q\n' "$MAC_HOST" "$MAC_USER" "$MAC_DIR" >"$CONF"
+    [[ -f $HOME/.ssh/id_ed25519_mac ]] || ssh-keygen -q -t ed25519 -N "" -C "mac-build@$(hostname)" -f "$HOME/.ssh/id_ed25519_mac"
+    if ! grep -q "^Host $MAC_HOST\$" "$HOME/.ssh/config" 2>/dev/null; then
+      printf '\nHost %s\n  User %s\n  IdentityFile ~/.ssh/id_ed25519_mac\n  IdentitiesOnly yes\n' "$MAC_HOST" "$MAC_USER" >>"$HOME/.ssh/config"
+      chmod 600 "$HOME/.ssh/config"
+    fi
+    echo "On the Mac, run (from a clone of the homelab repo):"
+    echo "  dev/mac/setup.sh --authorize \"$(cat "$HOME/.ssh/id_ed25519_mac.pub")\""
+    read -rp "Press Enter when done to test the connection. " _
+    if on_mac 'xcodebuild -version 2>/dev/null | head -1 || echo "Xcode not installed"'; then echo "Mac ready."; else echo "Not reachable yet; run mac-build check later."; fi
+    ;;
+  check) check && echo "$MAC_HOST is reachable" ;;
+  sync) sync ;;
+  run)
+    shift; [[ ${1:-} == -- ]] && shift
+    (($#)) || { echo "Usage: mac-build run -- CMD..." >&2; exit 64; }
+    sync
+    mac_sh "$*"
+    ;;
+  ios-sim) ios_sim "${2:-}" ;;
+  fetch) check; mkdir -p "$(dirname "$(project)/${2:?path}")"; rsync -az "$(target):$(remote_dir)/$2" "$(project)/$2" ;;
+  -h | --help | "") sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "Unknown command $1 (mac-build --help)" >&2; exit 64 ;;
+esac

@@ -1,0 +1,9 @@
+# mise.toml for a Go project. Commit it.
+[tools]
+go = "latest"   # pin a version for the team: mise use go@1.xx
+
+[tasks.test]
+run = "go test ./..."
+
+[tasks.lint]
+run = "go vet ./..."

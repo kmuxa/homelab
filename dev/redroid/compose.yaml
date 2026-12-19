@@ -1,0 +1,22 @@
+# redroid: Android in a container, for servers without KVM (dev/setup.sh redroid).
+# Shares the host kernel (needs the binder module: ./setup.sh --tags dev with dev_enabled and
+# dev_redroid: true). adb reaches it on 127.0.0.1:5555 only.
+name: redroid
+services:
+  redroid:
+    image: redroid/redroid:${REDROID_TAG:-14.0.0-latest}
+    container_name: redroid
+    privileged: true   # redroid needs it to use binder and to mount its own filesystems
+    restart: "no"      # started on demand: docker compose start / stop
+    ports:
+      - "127.0.0.1:5555:5555"
+    volumes:
+      - redroid-data:/data
+    command:
+      - androidboot.redroid_width=1080
+      - androidboot.redroid_height=2340
+      - androidboot.redroid_dpi=440
+      - androidboot.redroid_gpu_mode=guest
+    mem_limit: 3g
+volumes:
+  redroid-data:

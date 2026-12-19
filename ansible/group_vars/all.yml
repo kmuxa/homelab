@@ -70,3 +70,12 @@ disable_cloud_init: true    # only on machines installed from an ISO, never on c
 install_services: true      # make homelab_dir a Git checkout of this repository (skipped when setup.sh runs from it)
 homelab_repo: https://github.com/kmuxa/homelab.git   # what to check out; point it at your fork if you have one
 homelab_repo_version: main  # branch to check out and fast-forward on every run
+
+# ── Software development (role: dev) ──────────────────────────────────────
+# The system-wide part of docs/dev.md. Then run dev/setup.sh as your user.
+dev_enabled: false          # true = prepare the server for AI-driven development
+dev_packages: [git, curl, unzip, zip, jq, ripgrep, rsync, build-essential, xz-utils, libatomic1]
+dev_inotify_watches: 524288
+dev_android_emulator: false # true = also the libraries the headless Android emulator needs
+dev_emulator_packages: [libpulse0, libnss3, libxcomposite1, libxcursor1, libxdamage1, libxtst6, libxkbfile1, libgbm1, libasound2t64]
+dev_redroid: false          # true = load the kernel's binder module, for Android in a container

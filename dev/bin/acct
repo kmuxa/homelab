@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run a command as one of your accounts (from ~/.config/homelab-dev/accounts.conf).
+#   acct                      list accounts, and which one this folder uses
+#   acct NAME COMMAND...      run COMMAND with NAME's Claude, Codex and gh logins
+#   acct NAME                 open a shell as NAME (exit to leave)
+# Git needs no wrapper: repositories under ~/code/NAME/ always use NAME.
+set -euo pipefail
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/accounts.conf
+ACCOUNTS=()
+# shellcheck disable=SC1090
+[[ ! -f $CONF ]] || . "$CONF"
+((${#ACCOUNTS[@]})) || { echo "No accounts yet: run ~/homelab/dev/setup.sh accounts" >&2; exit 1; }
+
+names() { local e; for e in "${ACCOUNTS[@]}"; do echo "${e%%|*}"; done; }
+
+if (($# == 0)); then
+  here=""
+  [[ $PWD/ == "$HOME/code/"*/* ]] && here=${PWD#"$HOME/code/"} && here=${here%%/*}
+  while read -r n; do
+    printf '%s %s\n' "$([[ $n == "$here" ]] && echo '*' || echo ' ')" "$n"
+  done < <(names)
+  [[ -n $here ]] || echo "(this folder is outside ~/code/NAME, so it has no account)"
+  exit 0
+fi
+
+name=$1; shift
+grep -qx -- "$name" < <(names) || { echo "Unknown account '$name'. Known: $(names | tr '\n' ' ')" >&2; exit 64; }
+
+export CLAUDE_CONFIG_DIR=$HOME/.claude-$name
+export CODEX_HOME=$HOME/.codex_$name
+export GH_CONFIG_DIR=$HOME/.config/gh-$name
+export HOMELAB_ACCOUNT=$name
+if (($#)); then exec "$@"; fi
+echo "Shell as $name (Claude, Codex and gh use its logins). Type exit to leave."
+exec "${SHELL:-bash}" -i

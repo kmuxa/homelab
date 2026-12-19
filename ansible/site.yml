@@ -25,4 +25,5 @@
     - { role: docker, tags: [docker], when: docker_enabled | bool }
     - { role: tuning, tags: [tuning] }
     - { role: services, tags: [services], when: install_services | bool }
+    - { role: dev, tags: [dev], when: dev_enabled | bool }
     - { role: status, tags: [always] }

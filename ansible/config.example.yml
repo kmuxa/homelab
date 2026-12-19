@@ -17,3 +17,7 @@
 
 # tailscale_enabled: false
 # tailscale_authkey: tskey-auth-...
+
+# Software development (docs/dev.md): system-wide part; then run dev/setup.sh.
+# dev_enabled: true
+# dev_android_emulator: true   # only with KVM; your phone works without it

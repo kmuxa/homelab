@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# Check the dev setup and say how to fix what's wrong. Only reads.
+#   dev-doctor        everything
+#   dev-doctor -q     only warnings and problems
+# Exit code: 0 all good, 1 warnings, 2 problems.
+set -uo pipefail
+QUIET=0
+[[ ${1:-} == -q ]] && QUIET=1
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' B=$'\e[1m' D=$'\e[2m' O=$'\e[0m'; else G="" Y="" R="" B="" D="" O=""; fi
+RC=0
+ok() { ((QUIET)) || printf '  %s✓%s %s\n' "$G" "$O" "$1"; }
+warn() { printf '  %s!%s %s\n' "$Y" "$O" "$1"; [[ -z ${2:-} ]] || printf '    %sfix: %s%s\n' "$D" "$2" "$O"; ((RC < 1)) && RC=1; }
+bad() { printf '  %s✗%s %s\n' "$R" "$O" "$1"; [[ -z ${2:-} ]] || printf '    %sfix: %s%s\n' "$D" "$2" "$O"; RC=2; }
+section() { ((QUIET)) || printf '\n%s%s%s\n' "$B" "$1" "$O"; }
+
+section "Tools that agents see (non-interactive login shell)"
+for t in mise claude codex opencode gh git java go node adb; do
+  p=$(bash -lc "command -v $t" 2>/dev/null)
+  if [[ -n $p ]]; then ok "$t"; else
+    case $t in
+      adb | java | go | node) warn "$t not found" "dev/setup.sh (pick its module), then open a new SSH session" ;;
+      *) bad "$t not found" "dev/setup.sh, then open a new SSH session" ;;
+    esac
+  fi
+done
+
+section "T3 Code"
+if command -v t3 >/dev/null || [[ -x $HOME/.local/bin/t3 ]]; then
+  T3=$(command -v t3 || echo "$HOME/.local/bin/t3")
+  if systemctl --user is-active --quiet t3code.service 2>/dev/null; then
+    mem=$(systemctl --user show t3code.service -p MemoryCurrent --value 2>/dev/null)
+    if [[ $mem =~ ^[0-9]+$ ]]; then ok "service running ($((mem / 1048576)) MB RAM, agents included)"; else ok "service running"; fi
+  else
+    bad "service not running" "t3 service install   (or: t3 service restart; logs: journalctl --user -u t3code -n 50)"
+  fi
+  if grep -Eq '"enabled": *true' <<<"$(grep -A2 '"connect"' <<<"$("$T3" status --json 2>/dev/null)")"; then
+    ok "T3 Connect on (alerts reach the phone)"
+  else
+    warn "T3 Connect off: no alerts on the phone" "t3 up --connect"
+  fi
+  if [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) == yes ]]; then ok "keeps running after you log out"; else
+    bad "stops when you log out" "sudo loginctl enable-linger $USER"; fi
+else
+  warn "not installed" "dev/setup.sh t3code"
+fi
+if command -v tailscale >/dev/null && grep -q '"BackendState": *"Running"' <<<"$(tailscale status --json 2>/dev/null)"; then
+  ok "Tailscale connected"
+else
+  warn "Tailscale not connected (the phone can only use T3 Connect)" "sudo tailscale up"
+fi
+
+section "Accounts"
+ACCOUNTS=()
+# shellcheck disable=SC1091
+[[ ! -f $CONF_DIR/accounts.conf ]] || . "$CONF_DIR/accounts.conf"
+if ((${#ACCOUNTS[@]} == 0)); then warn "no accounts" "dev/setup.sh accounts"; fi
+for e in "${ACCOUNTS[@]}"; do
+  IFS='|' read -r name _ email host <<<"$e"
+  host=${host:-github.com}
+  key=$HOME/.ssh/id_ed25519_$name
+  if [[ ! -f $key ]]; then bad "$name: no SSH key" "dev/setup.sh accounts"; continue; fi
+  out=$(ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new -T "git@$host" 2>&1)
+  if grep -qiE "successfully authenticated|welcome to gitlab|you can use git|authenticated via" <<<"$out"; then
+    ok "$name: $host accepts the key ($email)"
+  else
+    bad "$name: $host doesn't accept $key.pub" "add it to the $name account on $host (acct $name gh ssh-key add $key.pub)"
+  fi
+  if [[ -n $(ls -A "$HOME/.claude-$name" 2>/dev/null) ]]; then ok "$name: Claude login folder in use"; else
+    warn "$name: Claude not logged in" "acct $name claude auth login"; fi
+  if [[ -f $HOME/.codex_$name/auth.json ]]; then ok "$name: Codex logged in"; else
+    warn "$name: Codex not logged in" "acct $name codex login --device-auth"; fi
+done
+
+section "Android"
+if command -v adb >/dev/null; then
+  if [[ -f $CONF_DIR/phone.conf ]]; then
+    if out=$(phone status 2>&1); then ok "$out"; else warn "$out" "on the phone: Tailscale on, Wi-Fi on, Wireless debugging on; then phone connect PORT"; fi
+  else
+    warn "no phone paired" "phone pair"
+  fi
+fi
+if [[ -e /dev/kvm ]]; then
+  if [[ -w /dev/kvm ]]; then ok "KVM available (the emulator can run)"; else
+    warn "KVM exists but you can't use it" "sudo usermod -aG kvm $USER, then log in again"; fi
+else
+  ok "no KVM here: use your phone (or redroid) rather than the emulator"
+fi
+[[ $(uname -m) == x86_64 ]] || warn "ARM server: Google ships no Android build tools for Linux on ARM"
+
+section "Mac (iOS builds)"
+if [[ -f $CONF_DIR/mac.conf ]]; then
+  # shellcheck disable=SC1091
+  . "$CONF_DIR/mac.conf"
+  if ssh -o BatchMode=yes -o ConnectTimeout=5 "${MAC_USER:+$MAC_USER@}$MAC_HOST" true 2>/dev/null; then
+    ok "$MAC_HOST reachable over SSH"
+  else
+    warn "$MAC_HOST not reachable (asleep or offline? iOS jobs wait for it)"
+  fi
+else
+  warn "no Mac set up" "mac-build setup   (and dev/mac/setup.sh on the Mac)"
+fi
+
+section "Resources"
+read -r total avail < <(awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print int(t / 1024), int(a / 1024)}' /proc/meminfo)
+if ((avail > 1024)); then ok "memory: $avail MB free of $total MB"; else
+  warn "memory: only $avail MB free of $total MB" "stop idle emulators (avd stop) and Gradle daemons (./gradlew --stop)"; fi
+free_gb=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc 0-9)
+if ((free_gb > 15)); then ok "disk: ${free_gb} GB free"; else
+  warn "disk: only ${free_gb} GB free" "mise prune; rm -rf ~/.gradle/caches/build-cache-*; docker system prune"; fi
+
+((QUIET)) || echo
+exit $RC

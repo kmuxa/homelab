@@ -24,6 +24,7 @@ Either way, `homelab-status` checks the server at any time and tells you what's 
 | Tuning | compressed swap (zram), capped logs, unneeded services off | `zram_*`, `journald_max_use`, … |
 | Status | the `homelab-status` command | — |
 | Apps | optional apps installed from a menu: ad-blocking DNS, monitoring, logs, backups… | [docs/services.md](docs/services.md) |
+| Development | optional: AI coding agents (Claude Code, Codex, opencode) you drive from your phone with T3 Code, a lead agent that keeps them moving, several git and AI accounts, and toolchains for Android, Kotlin Multiplatform, Go and web (iOS on your Mac) | `dev_enabled`, then [docs/dev.md](docs/dev.md) |
 
 Every setting, with its default and an explanation, is in [`ansible/group_vars/all.yml`](ansible/group_vars/all.yml).
 
@@ -48,6 +49,7 @@ Every setting, with its default and an explanation, is in [`ansible/group_vars/a
    sudo homelab-status
    ```
 4. Optional: install some apps with `~/homelab/services/install.sh`.
+5. Optional: set it up for software development: [docs/dev.md](docs/dev.md).
 
 To preview the changes first, run `./setup.sh --check`. To run only some parts, use `./setup.sh --tags docker`. To skip some, use `./setup.sh --skip-tags tailscale`. If you'd rather run Ansible from your own computer over SSH, see [guide step 6](docs/guide.md#6-automated-setup).
 
@@ -99,11 +101,14 @@ ansible/                 the playbook: one role per guide section
   group_vars/all.yml     every setting and its default
   config.example.yml     copy to config.yml for your own settings
   roles/                 preflight, base, network, power, ssh, firewall,
-                         tailscale, docker, tuning, services, status
+                         tailscale, docker, tuning, services, dev, status
 services/                optional apps: install.sh, plus one Compose folder per app
+dev/                     optional dev setup: setup.sh, one script per module,
+                         commands (acct, phone, avd, mac-build, dev-doctor), Mac script
 docs/
   guide.md               the step-by-step guide
   services.md            the apps
+  dev.md                 software development: agents, phone, accounts, Android, iOS
   troubleshooting.md     common problems and fixes
 ```
 

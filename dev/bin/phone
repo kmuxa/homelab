@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Test Android apps on your own phone, over Tailscale, from this server.
+#   phone pair            one-time pairing (Wireless debugging > Pair device with pairing code)
+#   phone connect [PORT]  connect (the port is on the Wireless debugging screen; remembered)
+#   phone status          is the phone reachable? (exit 0 yes, 1 no)
+#   phone shot [FILE]     screenshot (default ./phone-TIMESTAMP.png)
+#   phone ui [FILE]       dump the screen's UI tree as XML (for agents)
+#   phone install APK     install or update an APK
+#   phone logcat [ARGS]   app logs
+#   phone forget          forget the saved phone
+# Then build and install as usual: ./gradlew installDebug (ANDROID_SERIAL is set by
+# "phone env": eval "$(phone env)").
+set -euo pipefail
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/phone.conf
+PHONE_HOST="" PHONE_PORT=""
+# shellcheck disable=SC1090
+[[ ! -f $CONF ]] || . "$CONF"
+command -v adb >/dev/null || { echo "adb not found: run ~/homelab/dev/setup.sh android-sdk, then open a new shell" >&2; exit 1; }
+
+save() { mkdir -p "$(dirname "$CONF")"; printf 'PHONE_HOST=%q\nPHONE_PORT=%q\n' "$PHONE_HOST" "$PHONE_PORT" >"$CONF"; }
+serial() { echo "$PHONE_HOST:$PHONE_PORT"; }
+need() { [[ -n $PHONE_HOST && -n $PHONE_PORT ]] || { echo "No phone yet: run phone pair" >&2; exit 1; }; }
+online() { [[ $(adb -s "$(serial)" get-state 2>/dev/null) == device ]]; }
+
+pick_host() {
+  local h
+  if command -v tailscale >/dev/null; then
+    echo "Your Tailscale devices:"
+    tailscale status 2>/dev/null | awk 'NR > 1 && $1 ~ /^100\./ {printf "  %-16s %s (%s)\n", $1, $2, $4}' || true
+  fi
+  read -rp "Phone's Tailscale name or 100.x address [${PHONE_HOST:-none}]: " h
+  PHONE_HOST=${h:-$PHONE_HOST}
+  [[ -n $PHONE_HOST ]] || { echo "No address given." >&2; exit 64; }
+}
+
+connect() {
+  need
+  online && { echo "Connected to $(serial)"; return 0; }
+  adb connect "$(serial)" >/dev/null 2>&1 || true
+  sleep 1
+  if online; then echo "Connected to $(serial)"; return 0; fi
+  cat >&2 <<MSG
+Can't reach the phone at $(serial). Check on the phone:
+  - Tailscale is on, and the phone is on Wi-Fi (Wireless debugging needs Wi-Fi)
+  - Developer options > Wireless debugging is on; if its port changed: phone connect NEWPORT
+  - Android 17: the current Wi-Fi is in Wireless debugging's allowed networks
+MSG
+  return 1
+}
+
+case ${1:-status} in
+  pair)
+    pick_host
+    echo "On the phone: Settings > Developer options > Wireless debugging > Pair device with pairing code."
+    read -rp "Pairing port (after the : on that screen): " pp
+    read -rp "Pairing code: " code
+    adb pair "$PHONE_HOST:$pp" "$code"
+    read -rp "Now the port on the main Wireless debugging screen (IP address & Port): " PHONE_PORT
+    save
+    connect
+    ;;
+  connect)
+    [[ -z ${2:-} ]] || { PHONE_PORT=$2; save; }
+    connect
+    ;;
+  status)
+    if [[ -z $PHONE_HOST ]]; then echo "No phone paired (phone pair)"; exit 1; fi
+    if connect >/dev/null 2>&1; then
+      echo "Phone $(serial) online: $(adb -s "$(serial)" shell getprop ro.product.model | tr -d '\r'), Android $(adb -s "$(serial)" shell getprop ro.build.version.release | tr -d '\r')"
+    else
+      echo "Phone $(serial) not reachable"; exit 1
+    fi
+    ;;
+  env) need; echo "export ANDROID_SERIAL=$(serial)" ;;
+  shot)
+    connect >/dev/null
+    f=${2:-phone-$(date +%Y%m%d-%H%M%S).png}
+    adb -s "$(serial)" exec-out screencap -p >"$f"
+    echo "$f"
+    ;;
+  ui)
+    connect >/dev/null
+    f=${2:-phone-ui.xml}
+    adb -s "$(serial)" shell uiautomator dump /sdcard/ui.xml >/dev/null
+    adb -s "$(serial)" exec-out cat /sdcard/ui.xml >"$f"
+    echo "$f"
+    ;;
+  install) connect >/dev/null; adb -s "$(serial)" install -r "${2:?APK path}" ;;
+  logcat) connect >/dev/null; shift; adb -s "$(serial)" logcat "$@" ;;
+  forget) [[ -z $PHONE_HOST ]] || adb disconnect "$(serial)" >/dev/null 2>&1 || true; rm -f "$CONF"; echo "Forgotten." ;;
+  -h | --help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "Unknown command $1 (phone --help)" >&2; exit 64 ;;
+esac

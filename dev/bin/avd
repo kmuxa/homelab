@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# The headless, slimmed Android emulator (made by: dev/setup.sh android-emulator).
+#   avd start [MINUTES]   start it (read-only snapshot, low CPU) and wait until booted;
+#                         it stops itself after MINUTES (default 60)
+#   avd stop              stop it now
+#   avd status            running or not (exit 0 if running)
+#   avd shot [FILE]       screenshot
+# Builds install to it as usual: ./gradlew installDebug
+set -euo pipefail
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/dev.conf
+# shellcheck disable=SC1090
+[[ ! -f $CONF ]] || . "$CONF"
+NAME=${EMULATOR_NAME:-Slim}
+LOG=${XDG_STATE_HOME:-$HOME/.local/state}/homelab-dev/avd.log
+export ANDROID_HOME=${ANDROID_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/android-sdk}
+export ANDROID_SDK_ROOT=$ANDROID_HOME
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$HOME/.local/bin:$PATH"
+MISE=$HOME/.local/bin/mise
+
+serial() { adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" {print $1; exit}'; }
+running() { [[ -n $(serial) ]]; }
+
+case ${1:-status} in
+  start)
+    if running; then echo "Already running: $(serial)"; exit 0; fi
+    mins=${2:-60}
+    mkdir -p "$(dirname "$LOG")"
+    echo "Starting $NAME (log: $LOG)…"
+    nohup "$MISE" exec -- avdslim start "$NAME" --headless --read-only --low-cpu >"$LOG" 2>&1 &
+    deadline=$((SECONDS + 600))
+    until [[ -n $(serial) && $(adb -s "$(serial)" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; do
+      ((SECONDS < deadline)) || { echo "Didn't boot in 10 minutes; see $LOG" >&2; exit 1; }
+      sleep 3
+    done
+    # Stop it later so a forgotten emulator doesn't hold 2-3 GB of RAM all day.
+    systemd-run --user --quiet --on-active="${mins}m" --unit="avd-stop-$$" "$0" stop >/dev/null 2>&1 || true
+    echo "Ready: $(serial) (stops itself in $mins minutes)"
+    ;;
+  stop)
+    if ! running; then echo "Not running"; exit 0; fi
+    "$MISE" exec -- avdslim stop >/dev/null 2>&1 || adb -s "$(serial)" emu kill >/dev/null 2>&1 || true
+    echo "Stopped"
+    ;;
+  status)
+    if running; then echo "running: $(serial)"; else echo "stopped (avd start)"; exit 1; fi
+    ;;
+  shot)
+    running || { echo "Not running (avd start)" >&2; exit 1; }
+    f=${2:-avd-$(date +%Y%m%d-%H%M%S).png}
+    adb -s "$(serial)" exec-out screencap -p >"$f"
+    echo "$f"
+    ;;
+  -h | --help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "Unknown command $1 (avd --help)" >&2; exit 64 ;;
+esac
