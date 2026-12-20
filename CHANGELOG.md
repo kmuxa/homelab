@@ -7,6 +7,22 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.2.0 — 2026-12-20
+
+- New: `tools/sessions/setup.sh`, run on your computer. It installs a short command (`t`)
+  that opens a tmux session on the server named after the project you're in, so each project
+  has its own session in every tab. Sessions survive closing the terminal and restarting either
+  machine (saved and restored with tmux-resurrect and tmux-continuum), and Ghostty reopens your
+  windows and tabs. It sets up the server over SSH, and is safe to run again to update.
+  See [docs/sessions.md](docs/sessions.md).
+- In those sessions the mouse wheel scrolls back through the output (instead of stepping
+  through the shell's history), dragging copies to your computer's clipboard, and there are
+  50,000 lines of scrollback. The keys are in the guide.
+- New folder `tools/` for setups that run on your computer rather than on the server.
+- Nothing changes on the server unless you run it.
+- Tested on macOS with Ghostty 1.4 and tmux 3.5, against a stand-in server on the same Mac;
+  not yet against a real Ubuntu server over SSH.
+
 ## 2.1.1 — 2026-12-19
 
 - README and the step-by-step guide now cover `homelab-app` (the guide installs it by hand and

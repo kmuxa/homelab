@@ -25,6 +25,7 @@ Either way, `homelab-status` checks the server at any time and tells you what's 
 | Status | the `homelab-status` command | — |
 | Apps | optional apps installed from a menu: ad-blocking DNS, monitoring, logs, backups… | [docs/services.md](docs/services.md) |
 | Your own apps | `homelab-app` installs apps that aren't part of this project (a Docker image, a GitHub release, a download, an npm or apt package) from a short description file, runs them as services, and tracks them so they can be removed cleanly. Dragonfly and `homelab-status` find them | [docs/apps.md](docs/apps.md) |
+| Sessions | optional, run on **your computer**: type `t` to open a tmux session on the server named after the project you're in. Sessions survive closing the terminal and restarting either machine, the mouse wheel scrolls, and Ghostty reopens your tabs | [docs/sessions.md](docs/sessions.md) |
 | Development | optional: AI coding agents (Claude Code, Codex, opencode) you drive from your phone with T3 Code, a lead agent that keeps them moving, several git and AI accounts, and toolchains for Android, Kotlin Multiplatform, Go and web (iOS on your Mac) | `dev_enabled`, then [docs/dev.md](docs/dev.md) |
 
 Every setting, with its default and an explanation, is in [`ansible/group_vars/all.yml`](ansible/group_vars/all.yml).
@@ -54,6 +55,7 @@ Every setting, with its default and an explanation, is in [`ansible/group_vars/a
 4. Optional: install some apps with `~/apps/homelab/services/install.sh`.
 5. Optional: add apps of your own, such as `homelab-app add OWNER/REPO` for something on GitHub: [docs/apps.md](docs/apps.md).
 6. Optional: set it up for software development: [docs/dev.md](docs/dev.md).
+7. Optional, on your computer: one tmux session per project with `tools/sessions/setup.sh`: [docs/sessions.md](docs/sessions.md).
 
 To preview the changes first, run `./setup.sh --check`. To run only some parts, use `./setup.sh --tags docker`. To skip some, use `./setup.sh --skip-tags tailscale`. If you'd rather run Ansible from your own computer over SSH, see [guide step 6](docs/guide.md#6-automated-setup).
 
@@ -119,6 +121,8 @@ bin/homelab-status       the status checker
 bin/homelab-move         moves the checkout, with its apps and data, to another folder
 bin/homelab-app          installs your own apps from a short description file (docs/apps.md)
 apps/examples/           example descriptions for homelab-app
+tools/                   setups run on your computer (and the server over SSH), one folder each
+  sessions/setup.sh      one tmux session per project, from Ghostty (docs/sessions.md)
 tests/                   tests for homelab-app (python3 -m unittest discover -s tests)
 ansible/                 the playbook: one role per guide section
   site.yml               the order of the roles
@@ -135,6 +139,7 @@ docs/
   guide.md               the step-by-step guide
   services.md            the apps
   apps.md                your own apps: homelab-app and its description files
+  sessions.md            one tmux session per project: tools/sessions
   dev.md                 software development: agents, phone, accounts, Android, iOS
   troubleshooting.md     common problems and fixes
 ```

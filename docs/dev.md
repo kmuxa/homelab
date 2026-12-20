@@ -556,7 +556,7 @@ browser, including your phone's.
   same tools: mise shims are on the login PATH.
 - **T3 desktop** or <https://app.t3.codes> over Tailscale: same threads as the phone.
 - **Long jobs by hand:** inside `tmux new -A -s main`, so they survive a dropped
-  connection.
+  connection. Or one session per project with `t`: [sessions](sessions.md).
 
 ## 10. Add your own module
 
