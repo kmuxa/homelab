@@ -301,6 +301,15 @@ def adopt_spec(spec: dict, path: Path) -> Path:
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
         ok(f"spec saved as {dest}")
+    # A compose file given as a relative path lives next to the spec; keep it there too,
+    # or `homelab-app install NAME` (which reads the saved copy) cannot find it.
+    rel = spec["source"].get("file")
+    if rel and not Path(rel).expanduser().is_absolute() and "{" not in rel:
+        src_file, dst_file = path.parent / rel, dest.parent / rel
+        if src_file.is_file() and src_file.resolve() != dst_file.resolve():
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src_file, dst_file)
+            ok(f"compose file saved as {dst_file}")
     return dest
 
 

@@ -390,6 +390,22 @@ port = 6768
         self.assertTrue(any("down" in c for c in self.calls))
         self.assertFalse((home / "apps" / "kuma" / "compose.yaml").exists())
 
+    def test_compose_file_is_kept_with_the_saved_spec(self):
+        """Installing from a path, then again by name, must still find the compose file."""
+        ha.have = lambda c: c == "docker"
+        d = Path(self.tmp.name) / "checkout"
+        d.mkdir()
+        (d / "mine.compose.yaml").write_text("services:\n  mine:\n    image: busybox\n")
+        spec = d / "mine.toml"
+        spec.write_text('name = "mine"\n[source]\ntype = "compose"\nfile = "mine.compose.yaml"\n')
+        self.run_cmd("install", str(spec))
+        saved = Path(os.environ["HOME"]) / ".config" / "homelab" / "apps"
+        self.assertTrue((saved / "mine.compose.yaml").is_file())
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = ha.main(["install", "mine"])
+        self.assertEqual(rc, 0, buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
