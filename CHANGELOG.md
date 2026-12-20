@@ -7,6 +7,12 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.2.1 — 2026-12-20
+
+- Fix: `homelab-app install FILE` now also saves the compose file that FILE's `[source] file` points to
+  (when it is a relative path) next to the saved spec. Before, `homelab-app install NAME` afterwards
+  failed with "[source] file: … not found". Apply it with `git pull && ./setup.sh` (the `status` part always runs, so `--tags` is not needed).
+
 ## 2.2.0 — 2026-12-20
 
 - New: `tools/sessions/setup.sh`, run on your computer. It installs a short command (`t`)
