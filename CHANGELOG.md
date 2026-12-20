@@ -7,6 +7,14 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.2.2 — 2026-12-20
+
+- Fix: when an app's port is already shared with `tailscale serve`, `homelab-app install` no longer
+  asks for sudo to share it again, and it writes the app's `https://<server>.ts.net:<port>` address in
+  its service manifest. Before, the manifest said `http://localhost:<port>`, so Dragonfly's Open link
+  opened the wrong machine on a phone or laptop. A share you made yourself is left alone by `remove`.
+  Apply it with `git pull && ./setup.sh`, then `homelab-app install NAME` once per such app.
+
 ## 2.2.1 — 2026-12-20
 
 - Fix: `homelab-app install FILE` now also saves the compose file that FILE's `[source] file` points to

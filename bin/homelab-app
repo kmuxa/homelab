@@ -794,6 +794,22 @@ def run_hooks(spec: dict, key: str, version: str) -> None:
         sh(["bash", "-c", cmd], env=env, cwd=Paths().app_dir(spec["name"]))
 
 
+def tailscale_serves(port: int) -> bool:
+    """True when `tailscale serve` already proxies this port to 127.0.0.1:<port> (no sudo needed to ask)."""
+    res = sh(["tailscale", "serve", "status", "--json"], check=False, capture=True)
+    try:
+        web = json.loads(res.stdout).get("Web", {})
+    except ValueError:
+        return False
+    for host, conf in web.items():
+        if host.rsplit(":", 1)[-1] != str(port):
+            continue
+        for h in (conf.get("Handlers") or {}).values():
+            if str(h.get("Proxy", "")).rstrip("/") in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
+                return True
+    return False
+
+
 def share_over_tailscale(spec: dict, st: dict) -> bool:
     web = spec.get("web") or {}
     if not web.get("port") or not web.get("share", True):
@@ -802,6 +818,11 @@ def share_over_tailscale(spec: dict, st: dict) -> bool:
         step("Tailscale isn't running; the app is reachable on this server only")
         return False
     port = web["port"]
+    if tailscale_serves(port):
+        # Shared already (by you, or an earlier install): needs no sudo. It stays yours, so
+        # `served_port` is not set and remove leaves it alone.
+        step("already shared on your Tailscale network")
+        return True
     step("sharing it on your Tailscale network (needs sudo)")
     if sh(["sudo", "tailscale", "serve", "--bg", f"--https={port}", f"http://127.0.0.1:{port}"], check=False).returncode == 0:
         st["served_port"] = port

@@ -184,7 +184,8 @@ class Lifecycle(unittest.TestCase):
             os.environ.pop(k, None)
         (t / "home").mkdir()
         self.calls = []
-        self.saved = (ha.sh, ha.have, ha.wait_http)
+        self.saved = (ha.sh, ha.have, ha.wait_http, ha.tailscale_dns, ha.tailscale_serves)
+        self.fake_out = ""
         ha.sh = self.fake_sh
         ha.have = lambda c: False  # no tailscale, no docker
         ha.wait_http = lambda url, seconds=30: True
@@ -211,7 +212,7 @@ port = 6768
 ''')
 
     def tearDown(self):
-        ha.sh, ha.have, ha.wait_http = self.saved
+        ha.sh, ha.have, ha.wait_http, ha.tailscale_dns, ha.tailscale_serves = self.saved
         self.tmp.cleanup()
 
     def make_tarball(self, dest: Path, version: str):
@@ -226,7 +227,7 @@ port = 6768
 
     def fake_sh(self, cmd, *, check=True, capture=False, env=None, cwd=None):
         self.calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, self.fake_out, "")
 
     def run_cmd(self, *argv) -> str:
         buf = io.StringIO()
@@ -389,6 +390,30 @@ port = 6768
         self.run_cmd("remove", "kuma")
         self.assertTrue(any("down" in c for c in self.calls))
         self.assertFalse((home / "apps" / "kuma" / "compose.yaml").exists())
+
+    def test_tailscale_serves_reads_serve_status(self):
+        status = {"Web": {"box.ts.net:6893": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:6893"}}},
+                          "box.ts.net:8000": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:9999"}}}}}
+        self.fake_out = json.dumps(status)
+        self.assertTrue(ha.tailscale_serves(6893))
+        self.assertFalse(ha.tailscale_serves(8000))   # that port goes somewhere else
+        self.assertFalse(ha.tailscale_serves(7000))
+        self.fake_out = "not json"
+        self.assertFalse(ha.tailscale_serves(6893))
+
+    def test_already_shared_port_keeps_the_tailscale_url_without_sudo(self):
+        ha.have = lambda c: c in ("docker", "tailscale")
+        ha.tailscale_dns = lambda: "box.ts.net"
+        ha.tailscale_serves = lambda port: True
+        spec = Path(self.tmp.name) / "kuma.toml"
+        spec.write_text('name = "kuma"\n[source]\ntype = "compose"\nimage = "x/y:1"\nport = 3001\n[web]\nport = 3010\n')
+        self.run_cmd("install", str(spec))
+        manifest = json.loads((Path(os.environ["HOME"]) / ".config/services.d/kuma.json").read_text())
+        self.assertEqual(manifest["url"], "https://box.ts.net:3010")
+        self.assertFalse(any(c[:2] == ["sudo", "tailscale"] for c in self.calls))
+        self.calls.clear()
+        self.run_cmd("remove", "kuma")
+        self.assertFalse(any("serve" in c for c in self.calls))   # not ours to switch off
 
     def test_compose_file_is_kept_with_the_saved_spec(self):
         """Installing from a path, then again by name, must still find the compose file."""
