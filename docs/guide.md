@@ -756,7 +756,7 @@ Also check the [Tailscale machine list](https://login.tailscale.com/admin/machin
 ### Working on the server
 
 - **Editors:** `nano` and `vim` are already there. VS Code's *Remote - SSH*, JetBrains Gateway and Zed's remote development all connect with your `homelab` SSH name.
-- **Long jobs:** run them inside `tmux`, so they survive a dropped connection. `tmux new -A -s main` starts or reattaches; **Ctrl+b** then **d** leaves it running.
+- **Long jobs:** run them inside `tmux`, so they survive a dropped connection. `tmux new -A -s main` starts or reattaches; **Ctrl+b** then **d** leaves it running. For one session per project, opened with one short command and kept across restarts, see [sessions](sessions.md).
 - **Git:** give the server its own SSH key (`ssh-keygen -t ed25519 -C homelab`) and add it to your Git host. You can then revoke it without touching your computer's key.
 - **Copy files:** `scp file.txt homelab:~/` or `rsync -av folder/ homelab:~/folder/` (**▶ YOUR COMPUTER**).
 - **Close a frozen SSH session:** press **Enter**, then type `~.`
