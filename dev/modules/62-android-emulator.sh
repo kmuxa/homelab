@@ -4,9 +4,8 @@
 # needs: android-sdk
 # size: ~4 GB
 
-sdk() { export ANDROID_HOME; mise_run exec -- "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "$@"; }
 abi() { [[ $(arch) == arm64 ]] && echo arm64-v8a || echo x86_64; }
-image() { echo "system-images;android-$EMULATOR_API;google_apis;$(abi)"; }
+image() { echo "system-images/android-$EMULATOR_API/google_apis/$(abi)"; }
 
 mod_check() {
   if [[ ! -e /dev/kvm ]]; then
@@ -26,8 +25,8 @@ mod_check() {
 }
 
 mod_install() {
-  step "installing the emulator and $(image)"
-  sdk --install emulator "$(image)" >/dev/null
+  sdk_install emulator
+  sdk_install "$(image)"
   mise_global github:kdbhalala/avdslim@latest
   local avdslim
   avdslim=$(mise_run which avdslim)
@@ -48,7 +47,8 @@ mod_install() {
 }
 
 mod_update() {
-  sdk --install emulator "$(image)" >/dev/null
+  sdk update emulator
+  sdk update "$(image)"
   mise_run upgrade github:kdbhalala/avdslim
 }
 
@@ -56,7 +56,8 @@ mod_remove() {
   "$BIN_DIR/avd" stop 2>/dev/null || true
   unlink_bin avd
   mise_unglobal github:kdbhalala/avdslim
-  sdk --uninstall "$(image)" emulator >/dev/null || true
+  sdk remove "$(image)" >/dev/null || true
+  sdk remove emulator >/dev/null || true
   rm -rf "$HOME/.android/avd/$EMULATOR_NAME.avd" "$HOME/.android/avd/$EMULATOR_NAME.ini"
 }
 

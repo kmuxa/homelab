@@ -57,7 +57,8 @@ asleep: add a line `QUEUED ios: <project> <what>` to NOTES.md, and lead-check
 wakes you when the Mac is reachable again. Delete the line once it's done.
 
 Android: `phone status` says if my phone is reachable. Install with
-`./gradlew installDebug` and check with `phone shot`.
+`eval "$(phone env)" && ./gradlew installDebug` (with product flavors, one of them:
+`installDevDebug`), open it with `phone open APP_ID` and check with `phone shot`.
 
 ## Hard rules
 - Never merge pull requests and never push to `main`/`master` or tags.

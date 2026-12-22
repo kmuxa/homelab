@@ -7,6 +7,26 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.3.0 — 2026-12-22
+
+- Fix: `phone pair` works with a Tailscale name on a server that ignores Tailscale's DNS, which the
+  AdGuard Home installer sets. Before, adb failed with "protocol fault (couldn't read status message):
+  Success". `mac-build` and `dev-doctor` had the same problem with the Mac's name.
+- New: `phone open APP_ID` opens an installed app, and `phone pair HOST PAIRING_PORT CODE` pairs
+  without questions, for agents.
+- `phone` finds the ports by itself when the phone is on the server's network: press Enter for
+  the pairing port, and a port that changed after toggling Wireless debugging is picked up. When
+  pairing fails, it says what to check.
+- The Android modules use Google's `android sdk` instead of the deprecated `sdkmanager`, so its warning
+  is gone, and a package that doesn't install is now an error.
+- Fix: `services/install.sh --remove` works when the app's `.env` is missing. Removing AdGuard Home
+  says how to turn Tailscale's DNS back on for the server.
+- The guide covers product flavors (`installDebug` installs all of them) and what running your own DNS
+  server changes for Tailscale names.
+- Apply it with `git pull`; if a command isn't found afterwards, `dev/setup.sh --repair`.
+- Tested on Ubuntu Server 26.04 (x86-64) with an Android 16 phone over Tailscale. Pairing is covered by
+  tests with a fake adb; the emulator module and an iOS build were not run.
+
 ## 2.2.2 — 2026-12-20
 
 - Fix: when an app's port is already shared with `tailscale serve`, `homelab-app install` no longer

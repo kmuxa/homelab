@@ -18,12 +18,22 @@ MAC_HOST="" MAC_USER="" MAC_DIR="Library/Caches/homelab-dev/builds"
 # shellcheck disable=SC1090
 [[ ! -f $CONF ]] || . "$CONF"
 EX_TEMPFAIL=75
+# shellcheck source=dev/tailnet.sh
+. "$(dirname "$(readlink -f "$0")")/../tailnet.sh"
 
 target() { echo "${MAC_USER:+$MAC_USER@}$MAC_HOST"; }
 need() { [[ -n $MAC_HOST ]] || { echo "No Mac yet: run mac-build setup" >&2; exit 64; }; }
 project() { git rev-parse --show-toplevel 2>/dev/null || pwd; }
 remote_dir() { echo "$MAC_DIR/$(basename "$(project)")"; }
-on_mac() { ssh -o BatchMode=yes -o ConnectTimeout=8 "$(target)" "$@"; }
+# Connect to the Mac's Tailscale address, still under its name for ~/.ssh/config and
+# known_hosts. A name Tailscale doesn't know (an alias in ~/.ssh/config) is left to ssh.
+ssh_opts() {
+  local addr; addr=$(tailnet_addr "$MAC_HOST")
+  [[ $addr == "$MAC_HOST" ]] || echo "-o HostName=$addr -o HostKeyAlias=$MAC_HOST"
+}
+# shellcheck disable=SC2046  # the options are separate words
+on_mac() { ssh -o BatchMode=yes -o ConnectTimeout=8 $(ssh_opts) "$(target)" "$@"; }
+mac_rsync() { rsync -az -e "ssh $(ssh_opts)" "$@"; }
 # Run a shell command on the Mac in a login shell, so Homebrew/mise tools are found.
 mac_sh() { on_mac "cd $(printf %q "$(remote_dir)") && exec zsh -lc $(printf %q "$1")"; }
 
@@ -38,7 +48,7 @@ sync() {
   check
   on_mac "mkdir -p $(printf %q "$(remote_dir)")"
   # Build outputs and caches stay where they are made; the Mac keeps its own.
-  rsync -az --delete \
+  mac_rsync --delete \
     --exclude .git/ --exclude build/ --exclude .gradle/ --exclude .kotlin/ --exclude node_modules/ \
     --exclude DerivedData/ --exclude Pods/ --exclude .idea/ --exclude local.properties \
     "$(project)/" "$(target):$(remote_dir)/"
@@ -75,7 +85,7 @@ xcrun simctl io "\$udid" screenshot build/mac/screenshot.png >/dev/null
 echo "Launched \$bundle"
 SCRIPT
 )"
-  rsync -az "$(target):$(remote_dir)/build/mac/" "$(project)/build/mac/"
+  mac_rsync "$(target):$(remote_dir)/build/mac/" "$(project)/build/mac/"
   echo "Screenshot: $(project)/build/mac/screenshot.png"
 }
 
@@ -105,7 +115,7 @@ case ${1:-} in
     mac_sh "$*"
     ;;
   ios-sim) ios_sim "${2:-}" ;;
-  fetch) check; mkdir -p "$(dirname "$(project)/${2:?path}")"; rsync -az "$(target):$(remote_dir)/$2" "$(project)/$2" ;;
+  fetch) check; mkdir -p "$(dirname "$(project)/${2:?path}")"; mac_rsync "$(target):$(remote_dir)/$2" "$(project)/$2" ;;
   -h | --help | "") sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "Unknown command $1 (mac-build --help)" >&2; exit 64 ;;
 esac

@@ -1,27 +1,92 @@
 #!/usr/bin/env bash
 # Test Android apps on your own phone, over Tailscale, from this server.
 #   phone pair            one-time pairing (Wireless debugging > Pair device with pairing code)
-#   phone connect [PORT]  connect (the port is on the Wireless debugging screen; remembered)
+#   phone pair HOST PAIRING_PORT CODE [PORT]   the same without questions (for agents)
+#   phone connect [PORT]  connect (the port is on the Wireless debugging screen; remembered,
+#                         and found by itself when it changed, on the same network)
 #   phone status          is the phone reachable? (exit 0 yes, 1 no)
 #   phone shot [FILE]     screenshot (default ./phone-TIMESTAMP.png)
 #   phone ui [FILE]       dump the screen's UI tree as XML
 #   phone ui --brief      just the elements with text or a tap action, one per line (for agents)
 #   phone install APK     install or update an APK
+#   phone open APP_ID     open an installed app
 #   phone logcat [ARGS]   app logs
 #   phone forget          forget the saved phone
-# Then build and install as usual: ./gradlew installDebug (ANDROID_SERIAL is set by
-# "phone env": eval "$(phone env)").
+# Then build and install as usual: ./gradlew installDebug, or with product flavors one of
+# them, such as installDevDebug (ANDROID_SERIAL is set by "phone env": eval "$(phone env)").
 set -euo pipefail
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/phone.conf
-PHONE_HOST="" PHONE_PORT=""
+PHONE_HOST="" PHONE_PORT="" PHONE_GUID=""
+# shellcheck source=dev/tailnet.sh
+. "$(dirname "$(readlink -f "$0")")/../tailnet.sh"
 # shellcheck disable=SC1090
 [[ ! -f $CONF ]] || . "$CONF"
+[[ -z $PHONE_HOST ]] || PHONE_HOST=$(tailnet_addr "$PHONE_HOST")
 command -v adb >/dev/null || { echo "adb not found: run $(dirname "$(readlink -f "$0")")/../setup.sh android-sdk, then open a new shell" >&2; exit 1; }
 
-save() { mkdir -p "$(dirname "$CONF")"; printf 'PHONE_HOST=%q\nPHONE_PORT=%q\n' "$PHONE_HOST" "$PHONE_PORT" >"$CONF"; }
+save() { mkdir -p "$(dirname "$CONF")"; printf 'PHONE_HOST=%q\nPHONE_PORT=%q\nPHONE_GUID=%q\n' "$PHONE_HOST" "$PHONE_PORT" "$PHONE_GUID" >"$CONF"; }
 serial() { echo "$PHONE_HOST:$PHONE_PORT"; }
-need() { [[ -n $PHONE_HOST && -n $PHONE_PORT ]] || { echo "No phone yet: run phone pair" >&2; exit 1; }; }
+need() {
+  [[ -n $PHONE_HOST ]] || { echo "No phone yet: run phone pair" >&2; exit 1; }
+  [[ -n $PHONE_PORT ]] || { echo "No port yet: run phone connect PORT (the port on the Wireless debugging screen)" >&2; exit 1; }
+}
 online() { [[ $(adb -s "$(serial)" get-state 2>/dev/null) == device ]]; }
+
+# What phones announce on the local network (mDNS): "ID PORT" lines for KIND
+# (pairing or connect). Empty when the phone is on another network.
+announced() {
+  adb mdns services 2>/dev/null | tr -d '\r' | awk -F'\t' -v t="_adb-tls-$1._tcp" '
+    index($2, t) == 1 && !/ \([0-9]+\)\t/ {n = split($3, a, ":"); print $1, a[n]}' | sort -u
+}
+# The port KIND is announced on: by the phone with ID if given, else by the only one.
+find_port() { # kind [id]
+  local rows i
+  for i in 1 2 3; do
+    rows=$(announced "$1" | awk -v id="${2:-}" 'id == "" || $1 == id')
+    [[ -z $rows ]] || break
+    ((i == 3)) || sleep 1
+  done
+  [[ -n $rows && $rows != *$'\n'* ]] && echo "${rows#* }"
+}
+
+pair() { # [host pairing-port code [port]]
+  local pp=${2:-} code=${3:-} port=${4:-} out
+  if [[ -n ${1:-} ]]; then
+    [[ -n $code ]] || { echo "Usage: phone pair [HOST PAIRING_PORT CODE [PORT]]" >&2; exit 64; }
+    PHONE_HOST=$1
+  else
+    pick_host
+    echo "On the phone: Settings > Developer options > Wireless debugging > Pair device with pairing code."
+    echo "Keep that screen open: the code and port stop working when it closes."
+    read -rp "Pairing port (after the : on that screen; Enter = find it): " pp
+    if [[ -z $pp ]]; then
+      pp=$(find_port pairing) || { echo "Couldn't find it: run phone pair again and type the port." >&2; exit 1; }
+      echo "Found port $pp"
+    fi
+    read -rp "Pairing code: " code
+  fi
+  PHONE_HOST=$(tailnet_addr "$PHONE_HOST")
+  out=$(adb pair "$PHONE_HOST:$pp" "$code" 2>&1) || true
+  if [[ $out != *"Successfully paired"* ]]; then
+    cat >&2 <<MSG
+$out
+Pairing with $PHONE_HOST:$pp failed. Check that:
+  - the pairing screen is still open on the phone, with this code and port (both are new each time)
+  - Tailscale is on, on the phone, and the address is right (a name must be one "tailscale status" lists)
+If it keeps failing over Tailscale: join the server's network with the phone, run phone pair
+with the phone's local address, then run it again with its Tailscale one.
+adb's own log: ${TMPDIR:-/tmp}/adb.$(id -u).log
+MSG
+    exit 1
+  fi
+  echo "Paired with $PHONE_HOST"
+  PHONE_GUID=$(sed -n 's/.*\[guid=\([^]]*\)\].*/\1/p' <<<"$out")
+  if [[ -z $port && -n $PHONE_GUID ]]; then port=$(find_port connect "$PHONE_GUID") || port=""; fi
+  [[ -n $port ]] || read -rp "Now the port on the main Wireless debugging screen (IP address & Port): " port || true
+  PHONE_PORT=$port
+  save
+  connect
+}
 
 pick_host() {
   local h
@@ -34,12 +99,30 @@ pick_host() {
   [[ -n $PHONE_HOST ]] || { echo "No address given." >&2; exit 64; }
 }
 
+# Connect to the saved address, and learn which phone it is (its mDNS name).
+try() {
+  if ! online; then
+    adb connect "$(serial)" >/dev/null 2>&1 || true
+    sleep 1
+    online || return 1
+  fi
+  if [[ -z $PHONE_GUID ]]; then
+    PHONE_GUID=$(announced connect | awk -v p="$PHONE_PORT" '$2 == p {print $1; n++} END {exit n != 1}') || PHONE_GUID=""
+    [[ -z $PHONE_GUID ]] || save
+  fi
+  echo "Connected to $(serial)"
+}
+
 connect() {
+  local old=$PHONE_PORT new
   need
-  online && { echo "Connected to $(serial)"; return 0; }
-  adb connect "$(serial)" >/dev/null 2>&1 || true
-  sleep 1
-  if online; then echo "Connected to $(serial)"; return 0; fi
+  try && return 0
+  # The port changes whenever Wireless debugging is toggled.
+  if [[ -n $PHONE_GUID ]] && new=$(find_port connect "$PHONE_GUID") && [[ $new != "$old" ]]; then
+    PHONE_PORT=$new
+    if try; then save; return 0; fi
+    PHONE_PORT=$old
+  fi
   cat >&2 <<MSG
 Can't reach the phone at $(serial). Check on the phone:
   - Tailscale is on, and the phone is on Wi-Fi (Wireless debugging needs Wi-Fi)
@@ -50,16 +133,7 @@ MSG
 }
 
 case ${1:-status} in
-  pair)
-    pick_host
-    echo "On the phone: Settings > Developer options > Wireless debugging > Pair device with pairing code."
-    read -rp "Pairing port (after the : on that screen): " pp
-    read -rp "Pairing code: " code
-    adb pair "$PHONE_HOST:$pp" "$code"
-    read -rp "Now the port on the main Wireless debugging screen (IP address & Port): " PHONE_PORT
-    save
-    connect
-    ;;
+  pair) shift; pair "$@" ;;
   connect)
     [[ -z ${2:-} ]] || { PHONE_PORT=$2; save; }
     connect
@@ -100,8 +174,16 @@ case ${1:-status} in
     echo "$f"
     ;;
   install) connect >/dev/null; adb -s "$(serial)" install -r "${2:?APK path}" ;;
+  open)
+    app=${2:?app id, such as com.example.app}
+    connect >/dev/null
+    act=$(adb -s "$(serial)" shell cmd package resolve-activity --brief \
+      -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$app" | tr -d '\r' | tail -n1)
+    [[ $act == */* ]] || { echo "$app isn't installed on the phone, or has no launcher icon" >&2; exit 1; }
+    adb -s "$(serial)" shell am start -W -n "$act"
+    ;;
   logcat) connect >/dev/null; shift; adb -s "$(serial)" logcat "$@" ;;
   forget) [[ -z $PHONE_HOST ]] || adb disconnect "$(serial)" >/dev/null 2>&1 || true; rm -f "$CONF"; echo "Forgotten." ;;
-  -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) echo "Unknown command $1 (phone --help)" >&2; exit 64 ;;
 esac

@@ -10,6 +10,7 @@ This is a **public** project. Anyone with a machine running Ubuntu Server can us
 4. **Support what the README says is supported**: Ubuntu Server 24.04 and 26.04 LTS, x86-64 and ARM64, Ethernet, Wi-Fi or both, desktop, laptop, mini PC or VM. Don't assume a laptop, Wi-Fi, a particular CPU, or a particular amount of RAM above the stated minimum.
 5. **Stay idempotent.** `./setup.sh` must be safe to run again, and the second run must report `changed=0`. Never overwrite a user's edits or data.
 6. **Keep it generic.** Prefer settings (documented in `ansible/group_vars/all.yml`) over constants, and keep the by-hand guide in `docs/` in step with the automated setup.
+7. **Don't look up Tailscale names through DNS.** They don't resolve on a server that ignores Tailscale's DNS (`tailscale set --accept-dns=false`), which any DNS server running on it needs: AdGuard Home sets it, and Pi-hole or similar would too. In `dev/bin`, get the address with `tailnet_addr` from `dev/tailnet.sh`. A new service that changes the server's DNS says so in `docs/services.md`, and is tested with `phone status` and `mac-build check` while it runs.
 
 ## Testing status
 
