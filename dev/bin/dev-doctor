@@ -150,10 +150,10 @@ section "Mac (iOS builds)"
 if [[ -f $CONF_DIR/mac.conf ]]; then
   # shellcheck disable=SC1091
   . "$CONF_DIR/mac.conf"
-  if ssh -o BatchMode=yes -o ConnectTimeout=5 "${MAC_USER:+$MAC_USER@}$MAC_HOST" true 2>/dev/null; then
+  if "$(dirname "$(readlink -f "$0")")/mac-build" check >/dev/null 2>&1; then
     ok "$MAC_HOST reachable over SSH"
   else
-    warn "$MAC_HOST not reachable (asleep or offline? iOS jobs wait for it)"
+    warn "$MAC_HOST not reachable over SSH (asleep, offline, or Remote Login off? iOS jobs wait for it)"
   fi
 else
   warn "no Mac set up" "mac-build setup   (and dev/mac/setup.sh on the Mac)"

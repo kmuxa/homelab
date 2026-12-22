@@ -439,23 +439,31 @@ Cheapest first:
    **Wireless debugging** on.
 
 **▶ SERVER:** `phone pair` lists your Tailscale devices and asks for the pairing
-port and code (Wireless debugging → Pair device with pairing code), then for the
-connection port. Daily use:
+port and code (Wireless debugging → Pair device with pairing code; keep that screen
+open), then for the connection port. On the same network it finds the ports by itself:
+press Enter instead of typing the pairing port. An agent can pair without questions:
+`phone pair HOST PAIRING_PORT CODE`. Daily use:
 
 ```bash
-phone status                          # reachable? (exit 0 yes)
-eval "$(phone env)" && ./gradlew installDebug
+phone status && eval "$(phone env)" && ./gradlew installDebug
+phone open com.example.app            # open the app (its applicationId)
 phone shot                            # screenshot, for you or an agent
 phone ui --brief                      # elements with text or a tap action, one per line (for agents)
 phone ui                              # the full UI tree as XML
 phone connect 41235                   # after Wireless debugging was toggled (new port)
 ```
 
+`phone status` connects and fails if the phone isn't reachable, and `phone env` points
+Gradle and adb at the phone, which `adb devices` can list twice (over Tailscale and
+over Wi-Fi). In a project with **product flavors**, `installDebug` builds and installs every
+flavor: name the one you want, such as `./gradlew installDevDebug`.
+
 Caveats:
 
 - Wireless debugging only works while the phone is on **Wi-Fi**; mobile data
   isn't enough.
-- Its port changes when you toggle it. `phone connect NEWPORT` saves the new one.
+- Its port changes when you toggle it. On the same network `phone` finds the new one;
+  elsewhere, `phone connect NEWPORT` saves it.
 - Android 17 turns adb off on Wi-Fi networks you haven't allowed: add your
   networks to Wireless debugging's allowed list.
 - If pairing over the Tailscale address fails, pair once while the server and
@@ -619,6 +627,8 @@ the phone, KVM, the Mac, memory and disk, and prints a fix for each problem.
 | No alerts on the phone | Needs T3 Connect on both the server and the phone, and "Publish agent activity" on. Don't force-stop the app. |
 | T3 stops after you log out | `sudo loginctl enable-linger $USER` |
 | `phone status` says unreachable | On the phone: Tailscale on, Wi-Fi on, Wireless debugging on; then `phone connect NEWPORT` |
+| Pairing fails with `protocol fault (couldn't read status message): Success` | adb couldn't reach that address. The pairing screen must still be open, with its current port and code. If you typed a name into `adb pair` yourself, use the address from `tailscale ip -4 NAME`: names don't resolve on a server that runs its own DNS ([AdGuard Home](services.md#adguard-home)) |
+| `sdkmanager` warns that it is deprecated | Harmless. Setup uses its replacement, `android sdk`, since 2.3.0: update with `git pull`. The `android init` it suggests is optional (skills for agents) |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The app was signed with another key: `adb uninstall APP_ID` (this deletes its data) |
 | Gradle runs out of memory | Raise `GRADLE_XMX` in `~/.config/homelab-dev/dev.conf`, then `dev/setup.sh jvm` |
 | The lead isn't woken | `lead-check --probe` says why; `journalctl --user -u homelab-lead-check -n 20` shows the last runs |

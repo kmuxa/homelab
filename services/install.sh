@@ -135,7 +135,9 @@ prepare() { # app: create folders, settings and secrets before first start
         # Lets DNS bind the Tailscale address at boot, before Tailscale is up.
         echo 'net.ipv4.ip_nonlocal_bind = 1' | sudo tee /etc/sysctl.d/99-homelab.conf >/dev/null
         sudo sysctl -q -p /etc/sysctl.d/99-homelab.conf
-        # The server must not depend on its own container for name lookups.
+        # The server must not depend on its own container for name lookups. It
+        # then can't look up Tailscale names either: scripts ask Tailscale for a
+        # device's address instead (dev/tailnet.sh).
         sudo tailscale set --accept-dns=false
         step "DNS will answer on the Tailscale address $ip"
       else
@@ -590,11 +592,15 @@ remove_apps() {
       docker compose -p "$app" down
       [[ $app == gatus ]] && port=8882
     else
-      compose "$app" down
+      # By project name if its .env is gone: compose.yaml doesn't load without it.
+      compose "$app" down 2>/dev/null || (cd "$DIR" && docker compose -p "$app" down)
       port=$(field "$app" 3)
     fi
     if ((SERVE)) && [[ $port != - ]]; then sudo tailscale serve --https="$port" off >/dev/null 2>&1 || true; fi
     ok "removed (data kept in $DIR/$app)"
+    if [[ $app == adguard-home ]] && tailscale_up; then
+      step "this server still ignores Tailscale's DNS; to use it again: sudo tailscale set --accept-dns=true"
+    fi
   done
   write_manifests
 }

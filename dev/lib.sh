@@ -59,6 +59,7 @@ load_settings() {
   NODE_VERSION=${NODE_VERSION:-lts}
   WEB_TOOLS=${WEB_TOOLS:-pnpm}
   ANDROID_HOME=${ANDROID_HOME:-$DATA_DIR/android-sdk}
+  ANDROID_BIN=$ANDROID_HOME/cmdline-tools/latest/bin/android
   ANDROID_PACKAGES=${ANDROID_PACKAGES:-platform-tools}
   ANDROID_CLI=${ANDROID_CLI:-yes}
   EMULATOR_API=${EMULATOR_API:-35}
@@ -115,6 +116,18 @@ mise_unglobal() {
 }
 # Is TOOL in the global config?
 mise_has() { [[ -x $MISE ]] && grep -qx -- "$1" <<<"$(mise_run ls -g --current 2>/dev/null | awk '{print $1}')"; }
+
+# Google's android CLI, for SDK packages (it replaces sdkmanager). Packages are
+# named by their folder: build-tools/36.0.0 (the old build-tools;36.0.0 works too).
+sdk() { "$ANDROID_BIN" --sdk="$ANDROID_HOME" sdk "$@" </dev/null; }
+sdk_install() { # package
+  local p=${1//;//}
+  [[ -d $ANDROID_HOME/$p ]] && return 0
+  step "installing $p"
+  # It exits 0 even for a package that doesn't exist, so look for the folder.
+  sdk install "$p" >/dev/null || true
+  [[ -d $ANDROID_HOME/$p ]] || die "the Android SDK package $p didn't install (see: android sdk list --all)"
+}
 
 # Download URL to FILE. Fails loudly, with retries.
 fetch() { curl -fsSL --retry 3 --connect-timeout 15 -o "$2" "$1"; }

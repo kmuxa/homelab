@@ -86,7 +86,8 @@ metrics links lead to them. Apps installed before the labels existed get them wi
 
 ### AdGuard Home
 
-- **With Tailscale running,** DNS answers on the server's Tailscale address only. Finish in the [Tailscale admin console](https://login.tailscale.com/admin/dns): add that address as a custom nameserver and turn on *Override local DNS*. All your Tailscale devices then block ads, at home and away. The installer also stops the server itself from using that DNS, so the server doesn't depend on its own container.
+- **With Tailscale running,** DNS answers on the server's Tailscale address only. Finish in the [Tailscale admin console](https://login.tailscale.com/admin/dns): add that address as a custom nameserver and turn on *Override local DNS*. All your Tailscale devices then block ads, at home and away. The installer also stops the server itself from using that DNS, so the server doesn't depend on its own container (`tailscale set --accept-dns=false`).
+- **Tailscale names then don't resolve on the server itself,** so `ping my-phone` or `ssh my-mac` fails there, while your other devices are fine. `phone` and `mac-build` ask Tailscale for the address, so they keep working. For anything else, use the address `tailscale ip -4 NAME` prints. The same goes for any other DNS server you run here, such as Pi-hole. After removing it, `sudo tailscale set --accept-dns=true` brings the names back.
 - **Without Tailscale,** DNS answers on the server's local network address. Set your router to hand out that address as the DNS server, and reserve the server's address in the router (guide, step 8) so it doesn't change.
 - In AdGuard's setup wizard, set the web interface port to **3000** (not the suggested 80), and leave DNS on 53.
 - Before removing it, point your devices back at another DNS server, or they lose name lookups.

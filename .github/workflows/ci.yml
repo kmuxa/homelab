@@ -27,7 +27,8 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -x setup.sh bin/homelab-status bin/homelab-move services/*.sh
-          shellcheck -x -s bash dev/setup.sh dev/lib.sh dev/modules/*.sh dev/bin/* dev/wrap/* dev/mac/setup.sh dev/check-home-paths.sh tools/*/setup.sh
+          shellcheck -x -s bash dev/setup.sh dev/lib.sh dev/tailnet.sh dev/modules/*.sh \
+            dev/bin/* dev/wrap/* dev/mac/setup.sh dev/check-home-paths.sh tools/*/setup.sh
 
       - name: homelab-app
         run: |

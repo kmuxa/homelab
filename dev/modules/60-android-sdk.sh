@@ -5,9 +5,6 @@
 # size: ~1 GB+
 
 REPO_XML=https://dl.google.com/android/repository/repository2-3.xml
-SDKM=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
-
-sdk() { export ANDROID_HOME; mise_run exec -- "$SDKM" --sdk_root="$ANDROID_HOME" "$@"; }
 
 mod_check() {
   if [[ $(arch) != amd64 && ${ANDROID_ON_ARM:-no} != yes ]]; then
@@ -43,16 +40,12 @@ install_cmdline_tools() {
 }
 
 mod_install() {
-  [[ -x $SDKM ]] || install_cmdline_tools
-  step "accepting the SDK licenses (Gradle then downloads the platforms a project needs)"
-  { yes 2>/dev/null || true; } | sdk --licenses >/dev/null
+  # Older command-line tools have only sdkmanager, which the android CLI replaces.
+  [[ -x $ANDROID_BIN ]] || install_cmdline_tools
+  # Installing a package also accepts the SDK licence, so Gradle can then
+  # download the platforms a project needs.
   local p
-  for p in $ANDROID_PACKAGES; do
-    # A package "a;b" lives in $ANDROID_HOME/a/b.
-    [[ -d $ANDROID_HOME/${p//;//} ]] && continue
-    step "installing $p"
-    sdk --install "$p" >/dev/null
-  done
+  for p in $ANDROID_PACKAGES; do sdk_install "$p"; done
   block_set "$(login_file)" android "$(cat <<EOF
 export ANDROID_HOME="$ANDROID_HOME"
 export PATH="\$ANDROID_HOME/cmdline-tools/latest/bin:\$ANDROID_HOME/platform-tools:\$ANDROID_HOME/emulator:\$PATH"
@@ -62,17 +55,17 @@ EOF
 
   # The command-line tools include Google's agent-friendly android CLI
   # (android sdk, android emulator, android docs, android init).
-  if [[ $ANDROID_CLI == yes && -x $ANDROID_HOME/cmdline-tools/latest/bin/android ]]; then
+  if [[ $ANDROID_CLI == yes && -x $ANDROID_BIN ]]; then
     [[ -f $HOME/.androidrc ]] || echo "--sdk=$ANDROID_HOME" >"$HOME/.androidrc"
-    ok "Google's android CLI: $("$ANDROID_HOME/cmdline-tools/latest/bin/android" --version 2>/dev/null | head -1)"
+    ok "Google's android CLI: $("$ANDROID_BIN" --version 2>/dev/null | head -1)"
     hint "give an agent the android skill: cd into a project and run: android init"
   fi
   return 0
 }
 
 mod_update() {
-  sdk --update
-  :
+  [[ -x $ANDROID_BIN ]] || install_cmdline_tools
+  sdk update
 }
 
 mod_remove() {
@@ -87,6 +80,6 @@ mod_remove() {
 }
 
 mod_status() {
-  [[ -x $SDKM ]] || return 1
+  [[ -d $ANDROID_HOME/cmdline-tools/latest ]] || return 1
   echo "$ANDROID_HOME ($("$ANDROID_HOME/platform-tools/adb" version 2>/dev/null | head -1 || echo 'no adb'))"
 }
