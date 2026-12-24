@@ -42,6 +42,9 @@ if command -v t3 >/dev/null || [[ -x $HOME/.local/bin/t3 ]]; then
     ok "T3 Connect on (alerts reach the phone)"
   else
     warn "T3 Connect off: no alerts on the phone" "t3 up --connect"
+    if [[ $("$T3" auth session list --json 2>/dev/null | tr -d '[:space:]') == "[]" ]]; then
+      warn "no phone or computer paired with T3 yet" "t3 pair --tailscale   (docs/dev.md, section 4)"
+    fi
   fi
   if [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) == yes ]]; then ok "keeps running after you log out"; else
     bad "stops when you log out" "sudo loginctl enable-linger $USER"; fi
@@ -133,7 +136,7 @@ done
 section "Android"
 if command -v adb >/dev/null; then
   if [[ -f $CONF_DIR/phone.conf ]]; then
-    if out=$(phone status 2>&1); then ok "$out"; else warn "$out" "on the phone: Tailscale on, Wi-Fi on, Wireless debugging on; then phone connect PORT"; fi
+    if out=$(phone status 2>&1); then ok "$out"; else warn "$out" "on the phone: Tailscale on, Wi-Fi on, Wireless debugging on; then phone connect PORT (no need to pair again)"; fi
   else
     warn "no phone paired" "phone pair"
   fi

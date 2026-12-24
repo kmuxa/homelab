@@ -95,6 +95,26 @@ Then finish by hand, in this order (each step is explained in its section):
 4. Optional: your phone as the Android test device ([section 7](#7-android-test-on-your-phone)),
    your Mac for iOS ([section 8](#8-ios-and-kotlin-multiplatform-your-mac)).
 
+### Connecting a phone later
+
+If the phone wasn't ready during setup, nothing needs reinstalling. Join it to
+your tailnet (install Tailscale on it and log in to the same account), and check
+on the **▶ SERVER** that `tailscale status` lists it. There are then two separate
+connections, and you can make either one without the other:
+
+| To | On the server | Details |
+|---|---|---|
+| Chat with your agents (the T3 Code app) | `t3 pair --tailscale`, or `t3 up --connect` | [section 4](#4-your-phone-t3-code) |
+| Install and test Android apps on the phone | `phone pair` the first time, `phone connect PORT` after that | [section 7](#7-android-test-on-your-phone) |
+
+`dev-doctor` says which of the two is missing. If `t3` or `phone` isn't found,
+install its module first: `~/apps/homelab/dev/setup.sh t3code android-phone`.
+
+An agent can check with `dev-doctor` and `phone status`, and run `phone connect
+PORT` or `phone pair HOST PAIRING_PORT CODE` with the numbers you read to it from
+the phone. Run the `sudo` command and the T3 pairing yourself: the QR code gives
+access to your agents and expires after 5 minutes.
+
 ### If something fails
 
 Setup can be run again at any time: it keeps what is already done and picks
@@ -264,7 +284,22 @@ off. It then offers two ways to connect:
 2. **Tailscale pairing** (`t3 pair --tailscale`): shows a QR code. Private, and
    needs no account.
 
-**▶ PHONE.** Install **T3 Code** from Google Play and **Tailscale**. Scan the QR
+Tailscale pairing shares T3 on your tailnet with `tailscale serve`, which needs
+two things once:
+
+- HTTPS certificates turned on for your tailnet, on the
+  [DNS page](https://login.tailscale.com/admin/dns) of the Tailscale admin console.
+- Your user allowed to change Tailscale's settings on the server:
+  `sudo tailscale set --operator=$USER`. This also lets agents, which run as your
+  user, change them without sudo. To undo it later:
+  `sudo tailscale set --operator=`.
+
+Then run `t3 pair --tailscale` with the phone at hand: the code expires after 5
+minutes (`--ttl 15m` for longer; run it again for a new one). `t3 auth session
+list` shows the paired devices.
+
+**▶ PHONE.** Install **T3 Code** from Google Play and **Tailscale**, and keep
+Tailscale connected if you paired over it. Scan the QR
 code, or sign in with the same T3 account. Allow T3's notifications when the
 app asks, and in its settings turn on **Publish agent activity** (to mobile
 clients). Don't force-stop the app: that pauses alerts.
@@ -458,6 +493,12 @@ Gradle and adb at the phone, which `adb devices` can list twice (over Tailscale 
 over Wi-Fi). In a project with **product flavors**, `installDebug` builds and installs every
 flavor: name the one you want, such as `./gradlew installDevDebug`.
 
+**Reconnecting.** Pairing is done once; the port is what changes. When `phone status`
+says the phone refuses the port, turn Wireless debugging on again and run `phone connect`
+(same network) or `phone connect PORT` with the port under **IP address & Port** on that
+screen. That isn't the port in the pairing window. Pair again only if the server is
+no longer under **Paired devices** on the phone.
+
 Caveats:
 
 - Wireless debugging only works while the phone is on **Wi-Fi**; mobile data
@@ -626,7 +667,10 @@ the phone, KVM, the Mac, memory and disk, and prints a fix for each problem.
 | `gh` uses the wrong account | The repository must be cloned below `~/code/NAME/` (T3 worktrees of it are fine); check with `acct` and `gh auth status`. `dev-doctor` says if agents miss the `gh` wrapper |
 | No alerts on the phone | Needs T3 Connect on both the server and the phone, and "Publish agent activity" on. Don't force-stop the app. |
 | T3 stops after you log out | `sudo loginctl enable-linger $USER` |
-| `phone status` says unreachable | On the phone: Tailscale on, Wi-Fi on, Wireless debugging on; then `phone connect NEWPORT` |
+| `phone status` says the phone refuses the port | It is on your tailnet, but Wireless debugging is off or its port changed: turn it on, then `phone connect PORT`. No need to pair again |
+| `t3 pair --tailscale` says this user is not Tailscale's operator | `sudo tailscale set --operator=$USER`, then run it again |
+| `t3 pair --tailscale` says the HTTPS port already serves something else | Pick a free one: `t3 pair --tailscale --tailscale-serve-port 8444` |
+| `phone status` says not reachable | On the phone: Tailscale on, Wi-Fi on, Wireless debugging on; then `phone connect NEWPORT` |
 | Pairing fails with `protocol fault (couldn't read status message): Success` | adb couldn't reach that address. The pairing screen must still be open, with its current port and code. If you typed a name into `adb pair` yourself, use the address from `tailscale ip -4 NAME`: names don't resolve on a server that runs its own DNS ([AdGuard Home](services.md#adguard-home)) |
 | `sdkmanager` warns that it is deprecated | Harmless. Setup uses its replacement, `android sdk`, since 2.3.0: update with `git pull`. The `android init` it suggests is optional (skills for agents) |
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | The app was signed with another key: `adb uninstall APP_ID` (this deletes its data) |

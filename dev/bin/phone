@@ -16,7 +16,7 @@
 # them, such as installDevDebug (ANDROID_SERIAL is set by "phone env": eval "$(phone env)").
 set -euo pipefail
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/homelab-dev/phone.conf
-PHONE_HOST="" PHONE_PORT="" PHONE_GUID=""
+PHONE_HOST="" PHONE_PORT="" PHONE_GUID="" ADB_SAYS=""
 # shellcheck source=dev/tailnet.sh
 . "$(dirname "$(readlink -f "$0")")/../tailnet.sh"
 # shellcheck disable=SC1090
@@ -102,7 +102,13 @@ pick_host() {
 # Connect to the saved address, and learn which phone it is (its mDNS name).
 try() {
   if ! online; then
-    adb connect "$(serial)" >/dev/null 2>&1 || true
+    ADB_SAYS=$(adb connect "$(serial)" 2>&1) || true
+    # Without a reason, the phone answered but adb's handshake failed, which
+    # happens now and then on a good connection: try once more.
+    if [[ $ADB_SAYS == "failed to connect to $(serial)" ]]; then
+      sleep 1
+      ADB_SAYS=$(adb connect "$(serial)" 2>&1) || true
+    fi
     sleep 1
     online || return 1
   fi
@@ -113,6 +119,10 @@ try() {
   echo "Connected to $(serial)"
 }
 
+# The phone answered but nothing listens on the port: it is on the network, and
+# only Wireless debugging needs attention.
+refused() { [[ $ADB_SAYS == *"Connection refused"* ]]; }
+
 connect() {
   local old=$PHONE_PORT new
   need
@@ -122,6 +132,15 @@ connect() {
     PHONE_PORT=$new
     if try; then save; return 0; fi
     PHONE_PORT=$old
+  fi
+  if refused; then
+    cat >&2 <<MSG
+The phone is reachable at $PHONE_HOST, but refuses port $PHONE_PORT: Wireless debugging is off, or its port changed.
+  1. On the phone: Settings > Developer options > Wireless debugging: on (it needs Wi-Fi)
+  2. Here: phone connect PORT (the port under "IP address & Port" on that screen)
+You don't need to pair again, unless the server is no longer under "Paired devices" there.
+MSG
+    return 1
   fi
   cat >&2 <<MSG
 Can't reach the phone at $(serial). Check on the phone:
@@ -143,7 +162,12 @@ case ${1:-status} in
     if connect >/dev/null 2>&1; then
       echo "Phone $(serial) online: $(adb -s "$(serial)" shell getprop ro.product.model | tr -d '\r'), Android $(adb -s "$(serial)" shell getprop ro.build.version.release | tr -d '\r')"
     else
-      echo "Phone $(serial) not reachable"; exit 1
+      if refused; then
+        echo "Phone $PHONE_HOST is on the network, but refuses port $PHONE_PORT (Wireless debugging is off, or its port changed)"
+      else
+        echo "Phone $(serial) not reachable"
+      fi
+      exit 1
     fi
     ;;
   env) need; echo "export ANDROID_SERIAL=$(serial)" ;;
