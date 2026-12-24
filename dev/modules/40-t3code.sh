@@ -79,6 +79,7 @@ mod_install() {
   fi
   if tailscale_up; then
     echo "  Pairing over Tailscale works without an account. Install \"T3 Code\" from Google Play first."
+    echo "  Once per server, let your user share ports on your tailnet: sudo tailscale set --operator=$USER"
     if interactive && ask "Show the pairing QR code now?" y; then
       "$T3" pair --tailscale || warn "pairing failed; run later: t3 pair --tailscale"
     else

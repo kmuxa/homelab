@@ -17,7 +17,10 @@ case $1 in
       echo "error: protocol fault (couldn't read status message): Success" >&2; exit 1
     fi ;;
   mdns) cat "$FAKE/mdns" 2>/dev/null ;;
-  connect) echo "$2" >"$FAKE/connected" ;;
+  connect)
+    if [[ -f $FAKE/flaky ]]; then rm "$FAKE/flaky"; echo "failed to connect to $2"; exit 0; fi
+    echo "$2" >"$FAKE/connected"
+    [[ $2 == "$(cat "$FAKE/up")" ]] || echo "failed to connect to '$2': $(cat "$FAKE/error" 2>/dev/null)" ;;
   -s)
     case $3 in
       get-state) [[ $2 == "$(cat "$FAKE/up")" && $2 == "$(cat "$FAKE/connected" 2>/dev/null)" ]] && echo device ;;
@@ -106,6 +109,30 @@ class PhoneTest(unittest.TestCase):
         self.announce(("adb-OTHER-x", "connect", 6000))
         self.assertEqual(self.phone("connect").returncode, 1)
         self.assertIn("PHONE_PORT=5000", self.conf.read_text())
+
+    def test_a_refused_port_needs_no_new_pairing(self):
+        self.save()
+        self.up("5001")
+        (self.dir / "error").write_text("Connection refused")
+        r = self.phone("status")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("refuses port 5000", r.stdout)
+        r = self.phone("connect")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("don't need to pair again", r.stderr)
+        self.assertEqual(self.phone("connect", "5001").returncode, 0)
+
+    def test_a_failed_handshake_is_tried_again(self):
+        self.save()
+        (self.dir / "flaky").touch()
+        self.assertEqual(self.phone("connect").returncode, 0)
+
+    def test_an_unreachable_phone(self):
+        self.save()
+        self.up("5001")
+        (self.dir / "error").write_text("Connection timed out")
+        self.assertIn("not reachable", self.phone("status").stdout)
+        self.assertIn("Tailscale is on", self.phone("connect").stderr)
 
     def test_a_saved_name_still_works(self):
         self.save(host="my-phone")

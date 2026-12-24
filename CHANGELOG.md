@@ -7,6 +7,19 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.3.1 — 2026-12-24
+
+- The guide says how to connect a phone after setup, for T3 Code and for Android testing
+  ([docs/dev.md](docs/dev.md#connecting-a-phone-later)), and what `t3 pair --tailscale` needs first:
+  HTTPS certificates on the tailnet and `sudo tailscale set --operator=$USER`.
+- `phone status` and `phone connect` tell a phone that is on the network but refuses the port (Wireless
+  debugging is off, or its port changed) from one that can't be reached, and say that pairing again
+  isn't needed.
+- Fix: `phone` tries again when adb's handshake fails, which happens now and then with a phone that is
+  fine. Before, `phone status` then said it wasn't reachable.
+- `dev-doctor` warns when T3 Connect is off and no device is paired with T3.
+- Apply it with `git pull`.
+
 ## 2.3.0 — 2026-12-22
 
 - Fix: `phone pair` works with a Tailscale name on a server that ignores Tailscale's DNS, which the
