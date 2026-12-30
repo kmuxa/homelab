@@ -40,7 +40,7 @@ WantedBy=timers.target
 EOF
   systemctl --user daemon-reload
   systemctl --user enable --now "$UNIT.timer" >/dev/null 2>&1
-  manifest_set lead description "Lead agent: wakes the lead when a T3 thread needs it" unit "user:$UNIT.timer"
+  manifest_set lead description "Lead agent: wakes the lead when a T3 thread needs it" unit "user:$UNIT.timer" parent t3code
 }
 
 remove_timer() {

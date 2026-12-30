@@ -65,6 +65,10 @@ other installers put in the folder are left alone. The files hold no secrets.
 | `container` | the container it runs as, when that differs from `id` (redroid) |
 | `role` | `metrics` (Beszel) or `logs` (Dozzle): links a monitoring tool may show next to each container |
 | `alert` | `false` when it should never alert |
+| `name`, `icon`, `version` | how the app is written on a dashboard's card, its icon, and its version |
+| `parent` | the `id` of the service it belongs to, such as `t3code` for the lead agent's timer |
+| `path` | its folder, whose size a dashboard may show |
+| `stats` | figures a dashboard may show: `{"type": "prometheus", "url": …, "items": [{"label": …, "metric": …}]}`. imgproxy has it, for its requests and errors |
 
 Diun has no `healthUrl`, because it has no web page. Older versions wrote a single
 `services/monitoring.json` instead; `install.sh` deletes it.
@@ -101,11 +105,21 @@ It serves only signed URLs, using a key and salt generated at install. Put local
 ./imgurl.sh https://example.com/a.png 0 300 avif
 ```
 
+`imgurl.sh` starts the link with the address imgproxy is shared at. If it prints `http://localhost:8080` though
+Tailscale is running, imgproxy was installed before Tailscale: `./install.sh --update imgproxy` corrects it.
+
+Its counters (requests, errors, images in progress) are on port 8081 for other containers on the `homelab`
+network only; Dragonfly shows them on its card.
+
 It can't fetch from addresses on your home network, and it has no cache, so every request is processed again.
 
 ### Beszel
 
 After install, open its page, create your account, click **Add System**, choose Docker, and set *Host / IP* to `/beszel_socket/beszel.sock`. Paste the key and token it shows into the installer's prompt (or run `./install.sh beszel` later), which starts the agent.
+
+**Its figures on Dragonfly's card** need an API key (Beszel 0.22 or newer): add a user with the *readonly* role
+and give it your system, sign in as that user, create a key under *Settings → API keys*, and put it in
+Dragonfly's `.env` as `BESZEL_API_KEY`.
 
 **Sign in with Google** instead of a password:
 
@@ -119,6 +133,9 @@ After install, open its page, create your account, click **Add System**, choose 
    To turn it back on, set it to `false` and run the same update.
 
 ### Dozzle, Diun, Beszel's agent
+
+Diun asks a registry about every container's image once a day. Give images you **build yourself** the label
+`diun.enable: "false"`: no registry has them, so Diun would be refused every day.
 
 These read the Docker socket, which gives broad control of Docker. That's fine on a private network, but never expose them to the internet.
 

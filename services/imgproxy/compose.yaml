@@ -9,6 +9,7 @@ services:
       IMGPROXY_ALLOWED_SOURCES: "https://,http://,local://"
       IMGPROXY_ALLOW_PRIVATE_SOURCE_ADDRESSES: "false"   # cannot fetch from your LAN
       IMGPROXY_LOCAL_FILESYSTEM_ROOT: /images
+      IMGPROXY_PROMETHEUS_BIND: ":8081"                  # counters, for other containers only: no published port
       IMGPROXY_WORKERS: "${CPU_LIMIT:-1}"                # one per CPU; bounds memory use
     volumes: ["./images:/images:ro"]
     healthcheck:

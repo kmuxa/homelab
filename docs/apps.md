@@ -70,6 +70,9 @@ command = "{dir}/bin/orca-ide serve --port 6768"
 port = 6768
 ```
 
+Optional, for a dashboard such as Dragonfly: `title` (how its name is written), `icon` (a name such as
+`di:jellyfin`, or an image's URL) and `parent` (the name of the app it belongs to).
+
 ### `[source]`
 
 | `type` | Settings | What happens |

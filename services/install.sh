@@ -247,7 +247,7 @@ json_str() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
 # app is watched without any further step; a removed app's file goes. Files of
 # other installers in the folder are never touched. They hold no secrets.
 write_manifests() {
-  local row name def port ram desc health role network file tmp body
+  local row name def port ram desc health role network extra file tmp body
   mkdir -p "$SERVICES_D"
   rm -f "$DIR/monitoring.json" # the single inventory file older versions wrote
   for row in "${APPS[@]}"; do
@@ -264,9 +264,15 @@ write_manifests() {
       dozzle) role=logs network=dragonfly-logs ;;
       *) role="" ;;
     esac
+    extra=${role:+, \"role\": \"$role\"}
+    # What Dragonfly shows on its card, from imgproxy's own counters.
+    if [[ $name == imgproxy ]]; then
+      extra+=', "stats": {"type": "prometheus", "url": "http://imgproxy:8081/metrics", "items": ['
+      extra+='{"label": "requests", "metric": "requests_total"}, {"label": "errors", "metric": "errors_total", "bad": true}, '
+      extra+='{"label": "in progress", "metric": "images_in_progress"}]}'
+    fi
     body=$(printf '{"schema": 1, "id": %s, "description": %s, "url": %s, "healthUrl": %s, "network": "%s"%s}' \
-      "$(json_str "$name")" "$(json_str "$desc")" "$(json_str "$(web_url "$name")")" "$(json_str "$health")" "$network" \
-      "${role:+, \"role\": \"$role\"}")
+      "$(json_str "$name")" "$(json_str "$desc")" "$(json_str "$(web_url "$name")")" "$(json_str "$health")" "$network" "$extra")
     [[ -f $file && $(<"$file") == "$body" ]] && continue
     tmp=$(mktemp "$file.XXXXXX")
     printf '%s\n' "$body" >"$tmp"
