@@ -152,7 +152,7 @@ def mise_path() -> str:
 # key -> kind. Kinds: str, int, bool, strs (list of str), strmap (table of str).
 SCHEMA: dict[str, dict[str, str]] = {
     "": {"name": "str", "description": "str", "source": "table", "run": "table", "web": "table",
-         "hooks": "table", "notes": "strs", "needs": "strs"},
+         "hooks": "table", "notes": "strs", "needs": "strs", "title": "str", "parent": "str", "icon": "str"},
     "source": {"type": "str", "url": "str", "repo": "str", "asset": "str", "version": "str",
                "sha256": "str", "checksum_url": "str", "extract": "str", "flatten": "bool",
                "bin": "strs", "image": "str", "file": "str", "port": "int", "env": "strmap",
@@ -849,7 +849,7 @@ def health_path(spec: dict) -> str:
     return h if h.startswith("/") or "://" in h else "/" + h
 
 
-def manifest_for(spec: dict, shared: bool) -> dict:
+def manifest_for(spec: dict, shared: bool, version: str = "") -> dict:
     name, typ = spec["name"], spec["source"]["type"]
     web = spec.get("web") or {}
     fields: dict = {"description": spec.get("description", ""), "url": web_url(spec, shared)}
@@ -864,6 +864,10 @@ def manifest_for(spec: dict, shared: bool) -> dict:
         fields["container"] = name
     elif spec.get("run"):
         fields["unit"] = f"user:{unit_name(name)}"
+    # What a dashboard writes on its card.
+    fields.update({"name": spec.get("title", ""), "parent": spec.get("parent", ""), "icon": spec.get("icon", "")})
+    if typ == "download":
+        fields["version"], fields["path"] = version[:20], str(Paths().app_dir(name) / "app")
     return fields
 
 
@@ -901,7 +905,7 @@ def install(arg: str) -> None:
     if changed:
         run_hooks(spec, "post_install", version)
     shared = share_over_tailscale(spec, st)
-    write_manifest(name, manifest_for(spec, shared))
+    write_manifest(name, manifest_for(spec, shared, st.get("version", "")))
     st["manifest"] = True
     save_state(name, st)
 

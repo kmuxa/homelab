@@ -171,6 +171,12 @@ class Pieces(unittest.TestCase):
         self.assertEqual(f["healthUrl"], "http://kuma:3001/api/health")
         self.assertEqual(f["network"], "homelab")
         self.assertEqual(f["container"], "kuma")
+        self.assertNotIn("path", f)
+
+    def test_manifest_says_how_it_is_shown(self):
+        f = ha.manifest_for(GOOD | {"title": "Orca!", "parent": "t3code", "icon": "mdi:fish"}, shared=False, version="v1.4.315")
+        self.assertEqual((f["name"], f["parent"], f["icon"], f["version"]), ("Orca!", "t3code", "mdi:fish", "v1.4.315"))
+        self.assertTrue(f["path"].endswith("/orca/app"))
 
 
 class Lifecycle(unittest.TestCase):

@@ -7,6 +7,18 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.4.0 — 2026-12-30
+
+- Beszel 0.22, which adds API keys. Its database is upgraded on the first start, so to go back you need a copy of
+  `services/beszel/data` from before.
+- imgproxy counts requests and errors (port 8081, for other containers only), and its manifest tells
+  dashboards how to read them.
+- Manifests say more: the lead agent's timer names T3 Code as its `parent`, and `homelab-app` writes a
+  downloaded app's `version` and `path`, plus `title`, `icon` and `parent` from its description file.
+- The docs say to label images you build yourself `diun.enable: "false"`.
+- Apply it with `git pull`, then `services/install.sh --update imgproxy beszel` and `dev/setup.sh lead`; for apps
+  installed with `homelab-app`, `homelab-app update NAME`.
+
 ## 2.3.1 — 2026-12-24
 
 - The guide says how to connect a phone after setup, for T3 Code and for Android testing

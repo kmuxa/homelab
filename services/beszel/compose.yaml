@@ -2,7 +2,7 @@
 # their metrics links lead here, so stopping it would cut off what they show.
 services:
   beszel:
-    image: henrygd/beszel:0.21
+    image: henrygd/beszel:0.22
     restart: unless-stopped
     environment:
       APP_URL: ${APP_URL:-http://localhost:8090}
@@ -20,7 +20,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   beszel-agent:
-    image: henrygd/beszel-agent:0.21
+    image: henrygd/beszel-agent:0.22
     profiles: ["agent"]          # enabled once install.sh has the key
     restart: unless-stopped
     network_mode: host           # to see the server's network traffic
