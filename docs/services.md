@@ -10,6 +10,7 @@
 | [dozzle](https://dozzle.dev) | yes | Live container logs in the browser, inside Dragonfly at `/logs/` | none | ~30 MB |
 | [diun](https://crazymax.dev/diun/) | yes | Tells you about new image versions (never updates by itself) | none | ~30 MB |
 | [backrest](https://github.com/garethgeorge/backrest) | no | Scheduled, encrypted backups (restic) | 9898 | ~100 MB |
+| [liezer](https://github.com/kmuxa/liezer) | no | Recurring tasks: runs your scripts on time, asks you, keeps the receipts | 8484 | ~10 MB |
 
 ## Installing
 
@@ -79,7 +80,7 @@ Older versions installed Gatus here. If it is still running, `./install.sh --lis
 
 Monitoring tools that can stop, start and restart containers to free memory read these labels.
 `svc.control: "true"` marks an app as safe to stop and keeps it listed while it is stopped: here
-that's imgproxy, Dozzle, Diun, Backrest and redroid. `svc.url` is the app's web page, which
+that's imgproxy, Dozzle, Diun, Backrest, Liezer and redroid. `svc.url` is the app's web page, which
 `install.sh` writes to the app's `.env` as `WEB_URL`. Stopping Backrest pauses its scheduled backups too.
 
 `svc.control: protect` keeps two apps from ever being stopped that way. AdGuard Home has it because
@@ -144,6 +145,19 @@ Dozzle has no login or port of its own. Open it from Dragonfly, at `<your Dragon
 ### Backrest
 
 It sees the whole `services` folder as `/userdata`. Back it up to *another* machine or a cloud storage provider. Exclude `backrest/cache` and `backrest/tmp`. Databases copied while running may not restore cleanly, so stop an app before taking a backup you'll rely on.
+
+### Liezer
+
+Runs tasks that come back: a form that is due in the first days of every month, for several accounts, or anything else a script can do. It asks you when it should, and never sends something twice by itself.
+
+1. Open its page and make your login with the setup code the installer printed. The code is also in `liezer/.env`.
+2. Put a task in `liezer/tasks/`. A task is a folder with a `task.toml` and a script; [how to write one](https://github.com/kmuxa/liezer/blob/main/docs/tasks.md) has an example to copy. It shows up under **Tasks** within half a minute.
+3. Open the task, add an account and fill in its details.
+
+- **Keep a copy of `LIEZER_KEY`** (in `liezer/.env`) somewhere else, such as a password manager. Passwords and receipts are encrypted with it, so a backup without it can't be read.
+- **Telegram:** it sends through the bot below. That bot can't take answers, because Telegram gives a bot's messages to one reader only. To answer in Telegram, make a second bot with [@BotFather](https://t.me/BotFather), add `LIEZER_BOT_TOKEN='<its token>'` to `liezer/.env`, run `./install.sh liezer` and connect it under **Settings**.
+- **Back up** `liezer/data/backup`, a complete copy made every day, rather than `liezer/data/liezer.db`, which may be in use.
+- Its scripts run in a second container, which reaches only the sites a task names.
 
 ## Telegram alerts (optional)
 

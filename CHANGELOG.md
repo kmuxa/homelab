@@ -7,6 +7,13 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.5.0 — unreleased
+
+- New optional app: [Liezer](https://github.com/kmuxa/liezer) runs recurring tasks, such as a form that is
+  due every month, for several accounts. It asks you when it should and keeps the receipts. Off by
+  default; install it with `services/install.sh liezer` ([docs/services.md](docs/services.md#liezer)).
+- `./install.sh --telegram` updates Liezer too.
+
 ## 2.4.0 — 2026-12-30
 
 - Beszel 0.22, which adds API keys. Its database is upgraded on the first start, so to go back you need a copy of

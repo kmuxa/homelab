@@ -30,6 +30,7 @@ APPS=(
   "dozzle|on|-|~30 MB|Live container logs, in Dragonfly at /logs/|http://dozzle:8080/logs/healthcheck"
   "diun|on|-|~30 MB|Notices new image versions (never updates)|-"
   "backrest|off|9898|~100 MB|Scheduled encrypted backups|http://backrest:9898/"
+  "liezer|off|8484|~10 MB|Recurring tasks: runs your scripts, asks you|http://liezer:8080/health"
 )
 # Apps that used to be here. They can still be removed with --remove.
 LEGACY=(gatus)
@@ -186,6 +187,20 @@ prepare() { # app: create folders, settings and secrets before first start
       put_env "$app" CPU_LIMIT "$(cpu_limit 2)"
       put_env "$app" BACKREST_HOST "$HOST"
       ;;
+    liezer)
+      # Its passwords and receipts are in data: for your eyes only.
+      (umask 077; mkdir -p "$d/data" "$d/tasks")
+      set_env "$app" LIEZER_KEY "$(openssl rand -hex 32)"
+      set_env "$app" LIEZER_RUNNER_TOKEN "$(openssl rand -hex 32)"
+      set_env "$app" LIEZER_SETUP_CODE "$(openssl rand -hex 8)"
+      set_env "$app" TZ "$TZ_NAME"
+      put_env "$app" LIEZER_UID "$(id -u)"
+      put_env "$app" LIEZER_GID "$(id -g)"
+      if [[ -f $TELEGRAM ]]; then
+        put_env "$app" TELEGRAM_TOKEN "$(telegram_value TOKEN)"
+        put_env "$app" TELEGRAM_CHAT_ID "$(telegram_value CHAT_ID)"
+      fi
+      ;;
   esac
 }
 
@@ -270,6 +285,11 @@ write_manifests() {
       extra+=', "stats": {"type": "prometheus", "url": "http://imgproxy:8081/metrics", "items": ['
       extra+='{"label": "requests", "metric": "requests_total"}, {"label": "errors", "metric": "errors_total", "bad": true}, '
       extra+='{"label": "in progress", "metric": "images_in_progress"}]}'
+    fi
+    if [[ $name == liezer ]]; then
+      extra+=', "stats": {"type": "json", "url": "http://liezer:8081/stats", "items": ['
+      extra+='{"label": "need you", "path": "needs_you", "bad": true}, {"label": "running", "path": "running"}, '
+      extra+='{"label": "close soon", "path": "closing"}]}'
     fi
     body=$(printf '{"schema": 1, "id": %s, "description": %s, "url": %s, "healthUrl": %s, "network": "%s"%s}' \
       "$(json_str "$name")" "$(json_str "$desc")" "$(json_str "$(web_url "$name")")" "$(json_str "$health")" "$network" "$extra")
@@ -378,6 +398,10 @@ MSG
       dozzle) printf '\nDozzle: open it from Dragonfly, at <your Dragonfly address>/logs/ or the Logs links on its Apps page.\n  Run %s/install.sh once, so Dragonfly finds it (set DRAGONFLY_DIR if Dragonfly is elsewhere).\n' "$DRAGONFLY_DIR" ;;
       imgproxy) printf '\nimgproxy: put local files in %s, then run %s/imgurl.sh photo.jpg 400\n' "$DIR/imgproxy/images" "$DIR" ;;
       backrest) printf '\nBackrest: back up /userdata to another machine; a copy on this disk is not a backup.\n' ;;
+      liezer)
+        printf '\nLiezer: open the page above and make your login with this setup code: %s\n' "$(get_env liezer LIEZER_SETUP_CODE)"
+        printf '  Your tasks go in %s\n  Keep a copy of LIEZER_KEY (in %s) somewhere else: backups need it.\n' "$DIR/liezer/tasks" "$DIR/liezer/.env"
+        ;;
     esac
   done
   if [[ -f $TELEGRAM ]]; then
@@ -396,7 +420,7 @@ install_apps() {
   local app want_alerts=0 i=0 total=$#
   for app in "$@"; do
     case $app in
-      diun | beszel | backrest) want_alerts=1 ;;
+      diun | beszel | backrest | liezer) want_alerts=1 ;;
     esac
   done
   if ((want_alerts)) && [[ ! -f $TELEGRAM ]]; then telegram_setup; fi
@@ -431,7 +455,10 @@ change_telegram() {
   [[ -t 0 ]] || die "run this from a terminal (ssh -t)"
   telegram_setup
   [[ -f $TELEGRAM ]] || return 0
-  if installed diun; then prepare diun; compose diun up -d; ok "diun updated"; fi
+  local app
+  for app in diun liezer; do
+    if installed "$app"; then prepare "$app"; compose "$app" up -d; ok "$app updated"; fi
+  done
   print_shoutrrr
 }
 
@@ -443,7 +470,7 @@ print_shoutrrr() {
   local token chat link
   token=$(telegram_value TOKEN) chat=$(telegram_value CHAT_ID)
   link="telegram://$token@telegram?chats=$chat"
-  printf '\n%sTelegram alerts, one manual step per app%s (Diun is already done)\n' "$C_BOLD" "$C_OFF"
+  printf '\n%sTelegram alerts, one manual step per app%s (Diun and Liezer are already done)\n' "$C_BOLD" "$C_OFF"
   if installed beszel; then
     cat <<MSG
   Beszel, $(url_of beszel)
