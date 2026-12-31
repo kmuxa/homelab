@@ -327,11 +327,57 @@ wait_ready() { # app
   done
 }
 
+# Apps in PREVIEW have private images. If Docker can't read them, find a GitHub
+# login that can: one of gh's on this server, used for this run only, or a token
+# you paste, which Docker keeps.
+is_preview() { local row; for row in "${PREVIEW[@]}"; do [[ ${row%%|*} != "$1" ]] || return 0; done; return 1; }
+image_access() { # app
+  is_preview "$1" || return 0
+  local image dir token tmp
+  image=$(compose "$1" config --images | sed -n 1p)
+  docker manifest inspect "$image" >/dev/null 2>&1 && return 0
+  step "its images are private: looking for a GitHub login that can read them"
+  tmp=$(mktemp -d)
+  # Docker looks for its plugins next to its settings.
+  [[ ! -d ${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins ]] || ln -s "$(readlink -f "${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins")" "$tmp/cli-plugins"
+  if command -v gh >/dev/null; then
+    for dir in "${GH_CONFIG_DIR:-$HOME/.config/gh}" "$HOME"/.config/gh-*/; do
+      [[ -d $dir ]] || continue
+      token=$(GH_CONFIG_DIR=${dir%/} gh auth token 2>/dev/null) || continue
+      if DOCKER_CONFIG=$tmp docker login ghcr.io -u token --password-stdin <<<"$token" >/dev/null 2>&1 &&
+        DOCKER_CONFIG=$tmp docker manifest inspect "$image" >/dev/null 2>&1; then
+        export DOCKER_CONFIG=$tmp
+        trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+        ok "using this server's GitHub login"
+        return 0
+      fi
+    done
+  fi
+  rm -rf "$tmp"
+  if [[ -t 0 ]]; then
+    cat <<'MSG'
+  1. Open https://github.com/settings/tokens/new?scopes=read:packages&description=homelab
+     signed in to a GitHub account that may use this app, and press "Generate token".
+  2. Copy the token and paste it here. Docker keeps it for updates.
+MSG
+    read -rsp "  Token (hidden, Enter to stop): " token || token=""
+    echo
+    if [[ -n $token ]] && docker login ghcr.io -u token --password-stdin <<<"$token" >/dev/null 2>&1 &&
+      docker manifest inspect "$image" >/dev/null 2>&1; then
+      ok "that works"
+      return 0
+    fi
+  fi
+  bad "$1 isn't public yet, and there is no GitHub login here that can read its images"
+  return 1
+}
+
 FAILED=()
 install_app() { # app index total
   say "[$2/$3] $1"
   step "preparing settings and folders"
   prepare "$1"
+  image_access "$1" || { FAILED+=("$1"); return 0; }
   step "pulling the image and starting"
   if ! compose "$1" up -d --remove-orphans --quiet-pull; then
     bad "docker compose couldn't start it (see the error above)"
@@ -403,8 +449,14 @@ MSG
       imgproxy) printf '\nimgproxy: put local files in %s, then run %s/imgurl.sh photo.jpg 400\n' "$DIR/imgproxy/images" "$DIR" ;;
       backrest) printf '\nBackrest: back up /userdata to another machine; a copy on this disk is not a backup.\n' ;;
       liezer)
-        printf '\nLiezer: open the page above and make your login with this setup code: %s\n' "$(get_env liezer LIEZER_SETUP_CODE)"
-        printf '  Your tasks go in %s\n  Keep a copy of LIEZER_KEY (in %s) somewhere else: backups need it.\n' "$DIR/liezer/tasks" "$DIR/liezer/.env"
+        cat <<MSG
+
+Liezer, finish in your browser:
+  1. Open the page above and make your login with this setup code: $(get_env liezer LIEZER_SETUP_CODE)
+  2. Under Settings, set up AI. The page shows how; the free plan is enough to start.
+  3. Under Tasks, open Jobs or Digest and add an account.
+  Keep a copy of LIEZER_KEY (in $DIR/liezer/.env) somewhere else: backups need it.
+MSG
         ;;
     esac
   done
@@ -603,6 +655,7 @@ update_apps() {
   for app in "$@"; do
     installed "$app" || continue
     say "$app"
+    image_access "$app" || { FAILED+=("$app"); continue; }
     step "pulling newer images"
     compose "$app" pull --quiet
     prepare "$app"

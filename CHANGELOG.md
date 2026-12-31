@@ -7,6 +7,12 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.5.1 — 2026-12-31
+
+- `services/install.sh liezer` gets its private images by itself: with a GitHub login of `gh` on the server, or
+  with a token it asks for. It then says what is left to do in the browser.
+- Diun no longer checks Liezer, whose images it can't read.
+
 ## 2.5.0 — 2026-12-31
 
 - `services/install.sh` can install Liezer, an app for recurring tasks that is still being tried out. Its

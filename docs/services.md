@@ -147,11 +147,22 @@ It sees the whole `services` folder as `/userdata`. Back it up to *another* mach
 
 ### Liezer (not public yet)
 
-Runs tasks that come back, asks you when it should, and never sends something twice by itself. It is still being tried out: its images are private, so the installer only lists it on a server where it is installed. With access to them, `docker login ghcr.io` and then `./install.sh liezer`.
+Looks for jobs that fit you, picks a short daily digest, and runs your own recurring tasks. It asks you when it should, and never sends something twice by itself. It is still being tried out: its images are private, so the installer only lists it on a server where it is installed. If you have access to them:
 
-- Make your login with the setup code the installer printed. The code is also in `liezer/.env`.
-- **Keep a copy of `LIEZER_KEY`** (in `liezer/.env`) somewhere else, such as a password manager. Passwords and receipts are encrypted with it, so a backup without it can't be read.
+**▶ SERVER**
+```bash
+~/apps/homelab/services/install.sh liezer
+```
+
+The installer uses a GitHub login of `gh` on this server if that can read the images. Otherwise it asks for a token and shows where to make one. Then finish in your browser:
+
+1. Open its page and make your login with the setup code the installer printed. The code is also in `liezer/.env`.
+2. Under **Settings**, set up AI. The page shows how, and the free plan is enough to start.
+3. Under **Tasks**, open **Jobs** or **Digest** and add an account.
+
+- **Keep a copy of `LIEZER_KEY`** (in `liezer/.env`) somewhere else, such as a password manager. Passwords, keys and drafts are encrypted with it, so a backup without it can't be read.
 - **Back up** `liezer/data/backup`, a complete copy made every day, rather than `liezer/data/liezer.db`, which may be in use.
+- Diun doesn't watch it while its images are private. `./install.sh --update liezer` gets a newer version.
 
 ## Telegram alerts (optional)
 
