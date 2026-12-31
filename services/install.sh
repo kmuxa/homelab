@@ -30,6 +30,7 @@ APPS=(
   "dozzle|on|-|~30 MB|Live container logs, in Dragonfly at /logs/|http://dozzle:8080/logs/healthcheck"
   "diun|on|-|~30 MB|Notices new image versions (never updates)|-"
   "backrest|off|9898|~100 MB|Scheduled encrypted backups|http://backrest:9898/"
+  "espocrm|off|8095|~250 MB|Customers and leads: pipeline, email, calls|http://espocrm/"
 )
 # Apps that used to be here. They can still be removed with --remove.
 LEGACY=(gatus)
@@ -185,6 +186,13 @@ prepare() { # app: create folders, settings and secrets before first start
       set_env "$app" TZ "$TZ_NAME"
       put_env "$app" CPU_LIMIT "$(cpu_limit 2)"
       put_env "$app" BACKREST_HOST "$HOST"
+      ;;
+    espocrm)
+      mkdir -p "$d/data" "$d/custom" "$d/client-custom" "$d/db"
+      set_env "$app" TZ "$TZ_NAME"
+      put_env "$app" CPU_LIMIT "$(cpu_limit 2)"
+      set_env "$app" DB_PASSWORD "$(openssl rand -hex 24)"
+      set_env "$app" ADMIN_PASSWORD "$(openssl rand -hex 12)"
       ;;
   esac
 }
@@ -378,6 +386,17 @@ MSG
       dozzle) printf '\nDozzle: open it from Dragonfly, at <your Dragonfly address>/logs/ or the Logs links on its Apps page.\n  Run %s/install.sh once, so Dragonfly finds it (set DRAGONFLY_DIR if Dragonfly is elsewhere).\n' "$DRAGONFLY_DIR" ;;
       imgproxy) printf '\nimgproxy: put local files in %s, then run %s/imgurl.sh photo.jpg 400\n' "$DIR/imgproxy/images" "$DIR" ;;
       backrest) printf '\nBackrest: back up /userdata to another machine; a copy on this disk is not a backup.\n' ;;
+      espocrm)
+        cat <<MSG
+
+EspoCRM, first login:
+  1. Show the first password:  grep ADMIN_PASSWORD $DIR/espocrm/.env
+  2. Open the page above and log in as "admin" with it.
+  3. Change it: the menu at the top right > your name > the arrow next to Edit >
+     Change Password. The one in .env then no longer works.
+  4. Add people under Administration > Users, and a team for each business under Teams.
+MSG
+        ;;
     esac
   done
   if [[ -f $TELEGRAM ]]; then

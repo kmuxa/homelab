@@ -10,6 +10,7 @@
 | [dozzle](https://dozzle.dev) | yes | Live container logs in the browser, inside Dragonfly at `/logs/` | none | ~30 MB |
 | [diun](https://crazymax.dev/diun/) | yes | Tells you about new image versions (never updates by itself) | none | ~30 MB |
 | [backrest](https://github.com/garethgeorge/backrest) | no | Scheduled, encrypted backups (restic) | 9898 | ~100 MB |
+| [espocrm](https://www.espocrm.com) | no | Customers and leads: pipeline, email, calls, tasks | 8095 | ~250 MB |
 
 ## Installing
 
@@ -79,8 +80,8 @@ Older versions installed Gatus here. If it is still running, `./install.sh --lis
 
 Monitoring tools that can stop, start and restart containers to free memory read these labels.
 `svc.control: "true"` marks an app as safe to stop and keeps it listed while it is stopped: here
-that's imgproxy, Dozzle, Diun, Backrest and redroid. `svc.url` is the app's web page, which
-`install.sh` writes to the app's `.env` as `WEB_URL`. Stopping Backrest pauses its scheduled backups too.
+that's imgproxy, Dozzle, Diun, Backrest, EspoCRM and redroid. `svc.url` is the app's web page, which
+`install.sh` writes to the app's `.env` as `WEB_URL`. Stopping Backrest pauses its scheduled backups too, and stopping EspoCRM pauses its reminders and email.
 
 `svc.control: protect` keeps two apps from ever being stopped that way. AdGuard Home has it because
 stopping it takes DNS away from every device that uses it. Beszel's hub and agent have it because
@@ -144,6 +145,28 @@ Dozzle has no login or port of its own. Open it from Dragonfly, at `<your Dragon
 ### Backrest
 
 It sees the whole `services` folder as `/userdata`. Back it up to *another* machine or a cloud storage provider. Exclude `backrest/cache` and `backrest/tmp`. Databases copied while running may not restore cleanly, so stop an app before taking a backup you'll rely on.
+
+### EspoCRM
+
+It keeps track of leads and customers until they're won or lost. It runs as three containers: the web app, a
+scheduler for reminders and email, and a MariaDB database that no other app can reach.
+
+1. Show the first password: `grep ADMIN_PASSWORD espocrm/.env`. Log in as `admin` and change it: the menu at the top
+   right, then your name, then the arrow next to *Edit*, then *Change Password*. The one in `.env` then no longer works.
+2. **People and businesses:** add people under *Administration → Users*. To keep businesses apart, make a team for each
+   (*Administration → Teams*) and a role that lets its members read only their team's records (*Roles*).
+3. **Email:** *Administration → Outbound Emails*, with the SMTP details of your mail provider. Each person's own mailbox goes
+   under *Personal Email Accounts*.
+4. **For other apps** (its [API](https://docs.espocrm.com/development/api/)): *Administration → API Users*, one for each app,
+   with a role that allows only what it needs. The address is EspoCRM's own, followed by `/api/v1/`.
+
+Change it from its own screens: *Administration → Entity Manager* for fields and *Layout Manager* for pages. Those
+changes are saved in `espocrm/custom/` and survive updates, so nothing needs editing in the image.
+
+- **Updates** within version 10 come with `./install.sh --update espocrm`, which also updates its database. That can't be
+  undone, so back up first.
+- **Backing up:** stop it, copy `espocrm/`, start it again: `docker stop $(docker ps -q --filter label=com.docker.compose.project=espocrm)`,
+  then `./install.sh espocrm`. Its files belong to the containers' own users, so copying them needs `sudo`; Backrest can read them.
 
 ## Telegram alerts (optional)
 

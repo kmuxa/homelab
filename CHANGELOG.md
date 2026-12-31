@@ -7,6 +7,13 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.6.0 — 2026-12-31
+
+- New optional app: EspoCRM, for leads and customers (pipeline, email, calls). It is off by default and uses about
+  250 MB of memory. `services/install.sh espocrm` installs it and lists the first steps
+  ([docs/services.md](docs/services.md#espocrm)).
+- Apply it with `git pull`, then `services/install.sh espocrm` if you want it.
+
 ## 2.5.2 — 2026-12-31
 
 - Liezer has an installer of its own now, like Dragonfly, so `services/install.sh` no longer has it.
