@@ -31,11 +31,6 @@ APPS=(
   "diun|on|-|~30 MB|Notices new image versions (never updates)|-"
   "backrest|off|9898|~100 MB|Scheduled encrypted backups|http://backrest:9898/"
 )
-# Apps whose images aren't public yet: only listed once they are installed or
-# named, because pulling them needs a "docker login" with access.
-PREVIEW=(
-  "liezer|off|8484|~10 MB|Recurring tasks: runs your scripts, asks you|http://liezer:8080/health"
-)
 # Apps that used to be here. They can still be removed with --remove.
 LEGACY=(gatus)
 
@@ -191,20 +186,6 @@ prepare() { # app: create folders, settings and secrets before first start
       put_env "$app" CPU_LIMIT "$(cpu_limit 2)"
       put_env "$app" BACKREST_HOST "$HOST"
       ;;
-    liezer)
-      # Its passwords and receipts are in data: for your eyes only.
-      (umask 077; mkdir -p "$d/data" "$d/tasks")
-      set_env "$app" LIEZER_KEY "$(openssl rand -hex 32)"
-      set_env "$app" LIEZER_RUNNER_TOKEN "$(openssl rand -hex 32)"
-      set_env "$app" LIEZER_SETUP_CODE "$(openssl rand -hex 8)"
-      set_env "$app" TZ "$TZ_NAME"
-      put_env "$app" LIEZER_UID "$(id -u)"
-      put_env "$app" LIEZER_GID "$(id -g)"
-      if [[ -f $TELEGRAM ]]; then
-        put_env "$app" TELEGRAM_TOKEN "$(telegram_value TOKEN)"
-        put_env "$app" TELEGRAM_CHAT_ID "$(telegram_value CHAT_ID)"
-      fi
-      ;;
   esac
 }
 
@@ -290,11 +271,6 @@ write_manifests() {
       extra+='{"label": "requests", "metric": "requests_total"}, {"label": "errors", "metric": "errors_total", "bad": true}, '
       extra+='{"label": "in progress", "metric": "images_in_progress"}]}'
     fi
-    if [[ $name == liezer ]]; then
-      extra+=', "stats": {"type": "json", "url": "http://liezer:8081/stats", "items": ['
-      extra+='{"label": "need you", "path": "needs_you", "bad": true}, {"label": "running", "path": "running"}, '
-      extra+='{"label": "close soon", "path": "closing"}]}'
-    fi
     body=$(printf '{"schema": 1, "id": %s, "description": %s, "url": %s, "healthUrl": %s, "network": "%s"%s}' \
       "$(json_str "$name")" "$(json_str "$desc")" "$(json_str "$(web_url "$name")")" "$(json_str "$health")" "$network" "$extra")
     [[ -f $file && $(<"$file") == "$body" ]] && continue
@@ -327,57 +303,11 @@ wait_ready() { # app
   done
 }
 
-# Apps in PREVIEW have private images. If Docker can't read them, find a GitHub
-# login that can: one of gh's on this server, used for this run only, or a token
-# you paste, which Docker keeps.
-is_preview() { local row; for row in "${PREVIEW[@]}"; do [[ ${row%%|*} != "$1" ]] || return 0; done; return 1; }
-image_access() { # app
-  is_preview "$1" || return 0
-  local image dir token tmp
-  image=$(compose "$1" config --images | sed -n 1p)
-  docker manifest inspect "$image" >/dev/null 2>&1 && return 0
-  step "its images are private: looking for a GitHub login that can read them"
-  tmp=$(mktemp -d)
-  # Docker looks for its plugins next to its settings.
-  [[ ! -d ${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins ]] || ln -s "$(readlink -f "${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins")" "$tmp/cli-plugins"
-  if command -v gh >/dev/null; then
-    for dir in "${GH_CONFIG_DIR:-$HOME/.config/gh}" "$HOME"/.config/gh-*/; do
-      [[ -d $dir ]] || continue
-      token=$(GH_CONFIG_DIR=${dir%/} gh auth token 2>/dev/null) || continue
-      if DOCKER_CONFIG=$tmp docker login ghcr.io -u token --password-stdin <<<"$token" >/dev/null 2>&1 &&
-        DOCKER_CONFIG=$tmp docker manifest inspect "$image" >/dev/null 2>&1; then
-        export DOCKER_CONFIG=$tmp
-        trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-        ok "using this server's GitHub login"
-        return 0
-      fi
-    done
-  fi
-  rm -rf "$tmp"
-  if [[ -t 0 ]]; then
-    cat <<'MSG'
-  1. Open https://github.com/settings/tokens/new?scopes=read:packages&description=homelab
-     signed in to a GitHub account that may use this app, and press "Generate token".
-  2. Copy the token and paste it here. Docker keeps it for updates.
-MSG
-    read -rsp "  Token (hidden, Enter to stop): " token || token=""
-    echo
-    if [[ -n $token ]] && docker login ghcr.io -u token --password-stdin <<<"$token" >/dev/null 2>&1 &&
-      docker manifest inspect "$image" >/dev/null 2>&1; then
-      ok "that works"
-      return 0
-    fi
-  fi
-  bad "$1 isn't public yet, and there is no GitHub login here that can read its images"
-  return 1
-}
-
 FAILED=()
 install_app() { # app index total
   say "[$2/$3] $1"
   step "preparing settings and folders"
   prepare "$1"
-  image_access "$1" || { FAILED+=("$1"); return 0; }
   step "pulling the image and starting"
   if ! compose "$1" up -d --remove-orphans --quiet-pull; then
     bad "docker compose couldn't start it (see the error above)"
@@ -448,16 +378,6 @@ MSG
       dozzle) printf '\nDozzle: open it from Dragonfly, at <your Dragonfly address>/logs/ or the Logs links on its Apps page.\n  Run %s/install.sh once, so Dragonfly finds it (set DRAGONFLY_DIR if Dragonfly is elsewhere).\n' "$DRAGONFLY_DIR" ;;
       imgproxy) printf '\nimgproxy: put local files in %s, then run %s/imgurl.sh photo.jpg 400\n' "$DIR/imgproxy/images" "$DIR" ;;
       backrest) printf '\nBackrest: back up /userdata to another machine; a copy on this disk is not a backup.\n' ;;
-      liezer)
-        cat <<MSG
-
-Liezer, finish in your browser:
-  1. Open the page above and make your login with this setup code: $(get_env liezer LIEZER_SETUP_CODE)
-  2. Under Settings, set up AI. The page shows how; the free plan is enough to start.
-  3. Under Tasks, open Jobs or Digest and add an account.
-  Keep a copy of LIEZER_KEY (in $DIR/liezer/.env) somewhere else: backups need it.
-MSG
-        ;;
     esac
   done
   if [[ -f $TELEGRAM ]]; then
@@ -476,7 +396,7 @@ install_apps() {
   local app want_alerts=0 i=0 total=$#
   for app in "$@"; do
     case $app in
-      diun | beszel | backrest | liezer) want_alerts=1 ;;
+      diun | beszel | backrest) want_alerts=1 ;;
     esac
   done
   if ((want_alerts)) && [[ ! -f $TELEGRAM ]]; then telegram_setup; fi
@@ -511,10 +431,7 @@ change_telegram() {
   [[ -t 0 ]] || die "run this from a terminal (ssh -t)"
   telegram_setup
   [[ -f $TELEGRAM ]] || return 0
-  local app
-  for app in diun liezer; do
-    if installed "$app"; then prepare "$app"; compose "$app" up -d; ok "$app updated"; fi
-  done
+  if installed diun; then prepare diun; compose diun up -d; ok "diun updated"; fi
   print_shoutrrr
 }
 
@@ -526,7 +443,7 @@ print_shoutrrr() {
   local token chat link
   token=$(telegram_value TOKEN) chat=$(telegram_value CHAT_ID)
   link="telegram://$token@telegram?chats=$chat"
-  printf '\n%sTelegram alerts, one manual step per app%s (Diun and Liezer are already done)\n' "$C_BOLD" "$C_OFF"
+  printf '\n%sTelegram alerts, one manual step per app%s (Diun is already done)\n' "$C_BOLD" "$C_OFF"
   if installed beszel; then
     cat <<MSG
   Beszel, $(url_of beszel)
@@ -655,7 +572,6 @@ update_apps() {
   for app in "$@"; do
     installed "$app" || continue
     say "$app"
-    image_access "$app" || { FAILED+=("$app"); continue; }
     step "pulling newer images"
     compose "$app" pull --quiet
     prepare "$app"
@@ -711,9 +627,6 @@ main() {
       -*) die "unknown option $a (see --help)" ;;
       *) args+=("$a") ;;
     esac
-  done
-  for a in "${PREVIEW[@]}"; do
-    if [[ " ${args[*]-} " == *" ${a%%|*} "* ]] || installed "${a%%|*}" 2>/dev/null; then APPS+=("$a"); fi
   done
   for a in ${args[@]+"${args[@]}"}; do
     known "$a" || { [[ $action == remove ]] && is_legacy "$a"; } || die "unknown app '$a' (see --list)"

@@ -79,7 +79,7 @@ Older versions installed Gatus here. If it is still running, `./install.sh --lis
 
 Monitoring tools that can stop, start and restart containers to free memory read these labels.
 `svc.control: "true"` marks an app as safe to stop and keeps it listed while it is stopped: here
-that's imgproxy, Dozzle, Diun, Backrest, Liezer and redroid. `svc.url` is the app's web page, which
+that's imgproxy, Dozzle, Diun, Backrest and redroid. `svc.url` is the app's web page, which
 `install.sh` writes to the app's `.env` as `WEB_URL`. Stopping Backrest pauses its scheduled backups too.
 
 `svc.control: protect` keeps two apps from ever being stopped that way. AdGuard Home has it because
@@ -144,25 +144,6 @@ Dozzle has no login or port of its own. Open it from Dragonfly, at `<your Dragon
 ### Backrest
 
 It sees the whole `services` folder as `/userdata`. Back it up to *another* machine or a cloud storage provider. Exclude `backrest/cache` and `backrest/tmp`. Databases copied while running may not restore cleanly, so stop an app before taking a backup you'll rely on.
-
-### Liezer (not public yet)
-
-Looks for jobs that fit you, picks a short daily digest, and runs your own recurring tasks. It asks you when it should, and never sends something twice by itself. It is still being tried out: its images are private, so the installer only lists it on a server where it is installed. If you have access to them:
-
-**▶ SERVER**
-```bash
-~/apps/homelab/services/install.sh liezer
-```
-
-The installer uses a GitHub login of `gh` on this server if that can read the images. Otherwise it asks for a token and shows where to make one. Then finish in your browser:
-
-1. Open its page and make your login with the setup code the installer printed. The code is also in `liezer/.env`.
-2. Under **Settings**, set up AI. The page shows how, and the free plan is enough to start.
-3. Under **Tasks**, open **Jobs** or **Digest** and add an account.
-
-- **Keep a copy of `LIEZER_KEY`** (in `liezer/.env`) somewhere else, such as a password manager. Passwords, keys and drafts are encrypted with it, so a backup without it can't be read.
-- **Back up** `liezer/data/backup`, a complete copy made every day, rather than `liezer/data/liezer.db`, which may be in use.
-- Diun doesn't watch it while its images are private. `./install.sh --update liezer` gets a newer version.
 
 ## Telegram alerts (optional)
 
