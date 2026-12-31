@@ -7,7 +7,7 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
-## 2.5.0 — unreleased
+## 2.5.0 — 2026-12-31
 
 - New optional app: [Liezer](https://github.com/kmuxa/liezer) runs recurring tasks, such as a form that is
   due every month, for several accounts. It asks you when it should and keeps the receipts. Off by
