@@ -30,6 +30,10 @@ APPS=(
   "dozzle|on|-|~30 MB|Live container logs, in Dragonfly at /logs/|http://dozzle:8080/logs/healthcheck"
   "diun|on|-|~30 MB|Notices new image versions (never updates)|-"
   "backrest|off|9898|~100 MB|Scheduled encrypted backups|http://backrest:9898/"
+)
+# Apps whose images aren't public yet: only listed once they are installed or
+# named, because pulling them needs a "docker login" with access.
+PREVIEW=(
   "liezer|off|8484|~10 MB|Recurring tasks: runs your scripts, asks you|http://liezer:8080/health"
 )
 # Apps that used to be here. They can still be removed with --remove.
@@ -654,6 +658,9 @@ main() {
       -*) die "unknown option $a (see --help)" ;;
       *) args+=("$a") ;;
     esac
+  done
+  for a in "${PREVIEW[@]}"; do
+    if [[ " ${args[*]-} " == *" ${a%%|*} "* ]] || installed "${a%%|*}" 2>/dev/null; then APPS+=("$a"); fi
   done
   for a in ${args[@]+"${args[@]}"}; do
     known "$a" || { [[ $action == remove ]] && is_legacy "$a"; } || die "unknown app '$a' (see --list)"

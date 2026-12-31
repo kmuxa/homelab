@@ -9,10 +9,11 @@ to do something by hand (the release notes then say what).
 
 ## 2.5.0 — 2026-12-31
 
-- New optional app: [Liezer](https://github.com/kmuxa/liezer) runs recurring tasks, such as a form that is
-  due every month, for several accounts. It asks you when it should and keeps the receipts. Off by
-  default; install it with `services/install.sh liezer` ([docs/services.md](docs/services.md#liezer)).
+- `services/install.sh` can install Liezer, an app for recurring tasks that is still being tried out. Its
+  images aren't public yet, so the menu, `--list` and `--all` leave it out unless it is installed
+  ([docs/services.md](docs/services.md#liezer-not-public-yet)).
 - `./install.sh --telegram` updates Liezer too.
+- Compiled Python files are no longer in the repo.
 
 ## 2.4.0 — 2026-12-30
 
