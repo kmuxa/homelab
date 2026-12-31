@@ -19,3 +19,6 @@ services/*/*/
 
 # Your own dev modules (dev/setup.sh loads them too)
 dev/modules.local/
+
+# Compiled Python
+__pycache__/
