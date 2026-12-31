@@ -55,7 +55,7 @@ jobs:
         run: |
           for f in services/*/compose.yaml; do
             echo "$f"
-            DNS_BIND_IP=127.0.0.1 IMGPROXY_KEY=00 IMGPROXY_SALT=00 LIEZER_KEY=00 LIEZER_RUNNER_TOKEN=00 \
+            DNS_BIND_IP=127.0.0.1 IMGPROXY_KEY=00 IMGPROXY_SALT=00 \
               docker compose -f "$f" config --quiet
           done
           docker compose -f dev/redroid/compose.yaml config --quiet
