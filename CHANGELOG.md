@@ -7,6 +7,14 @@ Numbers follow [semantic versioning](https://semver.org): the last part goes up 
 fixes, the middle part for new features, the first part when an update needs you
 to do something by hand (the release notes then say what).
 
+## 2.5.0 — 2026-12-31
+
+- `services/install.sh` can install Liezer, an app for recurring tasks that is still being tried out. Its
+  images aren't public yet, so the menu, `--list` and `--all` leave it out unless it is installed
+  ([docs/services.md](docs/services.md#liezer-not-public-yet)).
+- `./install.sh --telegram` updates Liezer too.
+- Compiled Python files are no longer in the repo.
+
 ## 2.4.0 — 2026-12-30
 
 - Beszel 0.22, which adds API keys. Its database is upgraded on the first start, so to go back you need a copy of

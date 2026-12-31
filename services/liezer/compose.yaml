@@ -1,0 +1,54 @@
+services:
+  liezer:
+    image: ghcr.io/kmuxa/liezer:0
+    restart: unless-stopped
+    user: "${LIEZER_UID:-1000}:${LIEZER_GID:-1000}"    # yours, so it can use the folders below; set by install.sh
+    ports: ["127.0.0.1:8484:8080"]
+    environment:
+      LIEZER_KEY: ${LIEZER_KEY:?set by install.sh}     # encrypts passwords and receipts: keep a copy elsewhere
+      LIEZER_RUNNER_TOKEN: ${LIEZER_RUNNER_TOKEN:?set by install.sh}
+      LIEZER_SETUP_CODE: ${LIEZER_SETUP_CODE:-}        # makes the first login
+      LIEZER_URL: ${WEB_URL:-}
+      LIEZER_BOT_TOKEN: ${LIEZER_BOT_TOKEN:-}          # optional: a bot of its own, to answer in Telegram
+      TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}              # the bot the other apps use; Liezer only sends with it
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ./data:/data
+      - ./tasks:/tasks:ro
+    labels:                      # a monitoring tool may stop, start and restart it
+      svc.control: "true"
+      svc.url: ${WEB_URL:-}        # its web page; install.sh sets WEB_URL
+    networks: [homelab, runner]
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: ${CPU_LIMIT:-1}
+
+  runner:                        # runs the scripts, without the data or the key
+    image: ghcr.io/kmuxa/liezer-runner:0
+    restart: unless-stopped      # no "init" here: it would show scripts the token
+    user: "${LIEZER_UID:-1000}:${LIEZER_GID:-1000}"
+    depends_on: [liezer]
+    environment:
+      LIEZER_RUNNER_TOKEN: ${LIEZER_RUNNER_TOKEN:?set by install.sh}
+      TZ: ${TZ:-UTC}
+    volumes: ["./tasks:/tasks:ro"]
+    labels:
+      svc.control: "true"
+    networks: [runner]           # no way out except through Liezer's proxy
+    read_only: true
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    cpus: ${CPU_LIMIT:-1}
+    pids_limit: 256
+
+networks:
+  homelab:
+    external: true
+  runner:
+    internal: true

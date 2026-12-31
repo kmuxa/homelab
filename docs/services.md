@@ -79,7 +79,7 @@ Older versions installed Gatus here. If it is still running, `./install.sh --lis
 
 Monitoring tools that can stop, start and restart containers to free memory read these labels.
 `svc.control: "true"` marks an app as safe to stop and keeps it listed while it is stopped: here
-that's imgproxy, Dozzle, Diun, Backrest and redroid. `svc.url` is the app's web page, which
+that's imgproxy, Dozzle, Diun, Backrest, Liezer and redroid. `svc.url` is the app's web page, which
 `install.sh` writes to the app's `.env` as `WEB_URL`. Stopping Backrest pauses its scheduled backups too.
 
 `svc.control: protect` keeps two apps from ever being stopped that way. AdGuard Home has it because
@@ -144,6 +144,14 @@ Dozzle has no login or port of its own. Open it from Dragonfly, at `<your Dragon
 ### Backrest
 
 It sees the whole `services` folder as `/userdata`. Back it up to *another* machine or a cloud storage provider. Exclude `backrest/cache` and `backrest/tmp`. Databases copied while running may not restore cleanly, so stop an app before taking a backup you'll rely on.
+
+### Liezer (not public yet)
+
+Runs tasks that come back, asks you when it should, and never sends something twice by itself. It is still being tried out: its images are private, so the installer only lists it on a server where it is installed. With access to them, `docker login ghcr.io` and then `./install.sh liezer`.
+
+- Make your login with the setup code the installer printed. The code is also in `liezer/.env`.
+- **Keep a copy of `LIEZER_KEY`** (in `liezer/.env`) somewhere else, such as a password manager. Passwords and receipts are encrypted with it, so a backup without it can't be read.
+- **Back up** `liezer/data/backup`, a complete copy made every day, rather than `liezer/data/liezer.db`, which may be in use.
 
 ## Telegram alerts (optional)
 
